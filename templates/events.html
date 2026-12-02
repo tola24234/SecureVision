@@ -105,7 +105,7 @@
               <div style="font-size:.82rem">{{ event.timestamp.strftime('%m/%d/%Y') }}</div>
               <div style="font-size:.72rem; color:var(--c-text3)">{{ event.timestamp.strftime('%H:%M:%S') }}</div>
             </td>
-            <td style="font-size:.84rem">{{ event.camera.name }}</td>
+            <td style="font-size:.84rem">{{ event.camera.name if event.camera else '(deleted camera)' }}</td>
             <td>
               {% if event.event_type == 'zone_entry' %}
                 <span class="badge ev-pill-zone">Zone Entry</span>

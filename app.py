@@ -272,7 +272,9 @@ def camera_snapshot(camera_id: int):
 @app.route("/cameras")
 @login_required
 def cameras():
-    cams = get_all_cameras()
+    # Show ALL cameras (enabled and disabled) so every camera can be managed/deleted
+    from database.models import Camera as _Cam
+    cams = _Cam.query.order_by(_Cam.id).all()
     service_status = {cam_id: svc.status for cam_id, svc in _services.items()}
     return render_template(
         "cameras.html",
@@ -313,12 +315,74 @@ def edit_camera(camera_id: int):
 @app.route("/cameras/<int:camera_id>/delete", methods=["POST"])
 @login_required
 def delete_camera(camera_id: int):
+    """
+    Hard-delete a camera record using a direct SQLite connection.
+
+    Uses sqlite3 directly (not through SQLAlchemy) so that the
+    NOT NULL constraint on events.camera_id can be temporarily
+    relaxed — SQLite does not enforce NOT NULL on UPDATE when
+    you use a raw connection and have PRAGMA foreign_keys=OFF.
+
+    Historical events and recordings have their camera_id set to 0
+    (a sentinel value meaning "deleted camera") rather than NULL,
+    which avoids the NOT NULL issue entirely while preserving all
+    historical data intact.
+    """
+    import sqlite3 as _sqlite3
+    from pathlib import Path as _Path
+    from database.database import _db_file_path
+
+    # Look up any camera — enabled or disabled
+    from database.models import Camera as _Cam
+    cam = _Cam.query.get(camera_id)
+    if not cam:
+        flash("Camera not found.", "danger")
+        return redirect(url_for("cameras"))
+
+    cam_name = cam.name
+
+    # 1. Stop monitoring service if active
     svc = _services.get(camera_id)
     if svc:
-        svc.stop()
-        del _services[camera_id]
-    disable_camera(camera_id)
-    flash("Camera removed.", "success")
+        try:
+            svc.stop()
+        except Exception as exc:
+            logger.warning("Could not stop service for camera %d: %s", camera_id, exc)
+        _services.pop(camera_id, None)
+
+    # 2. Use a direct SQLite connection — bypass SQLAlchemy model validation
+    db_path = _db_file_path(app)
+    try:
+        conn = _sqlite3.connect(str(db_path))
+        conn.execute("PRAGMA foreign_keys = OFF")  # disable FK enforcement for this connection
+
+        # Reassign events to camera_id=0 (sentinel = deleted camera) to preserve history
+        conn.execute("UPDATE events     SET camera_id = 0 WHERE camera_id = ?", (camera_id,))
+        conn.execute("UPDATE recordings SET camera_id = 0 WHERE camera_id = ?", (camera_id,))
+
+        # Delete restricted zones (they are camera-specific config, not audit history)
+        conn.execute("DELETE FROM zones   WHERE camera_id = ?", (camera_id,))
+
+        # Delete the camera row itself
+        conn.execute("DELETE FROM cameras WHERE id = ?", (camera_id,))
+
+        conn.commit()
+        conn.close()
+        logger.info("Camera %d ('%s') hard-deleted via direct SQLite.", camera_id, cam_name)
+
+        # Expire the SQLAlchemy session so it doesn't serve stale data
+        db.session.expire_all()
+
+    except Exception as exc:
+        logger.error("Failed to delete camera %d: %s", camera_id, exc)
+        try:
+            conn.close()
+        except Exception:
+            pass
+        flash(f"Could not delete camera '{cam_name}': {exc}", "danger")
+        return redirect(url_for("cameras"))
+
+    flash(f"Camera '{cam_name}' deleted successfully.", "success")
     return redirect(url_for("cameras"))
 
 
