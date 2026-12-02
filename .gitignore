@@ -1,0 +1,71 @@
+# ── Python ────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.egg-info/
+dist/
+build/
+.eggs/
+*.egg
+
+# ── Virtual environments ──────────────────────────────────────────
+.venv/
+venv/
+env/
+ENV/
+
+# ── Environment / secrets ────────────────────────────────────────
+.env
+*.env
+!.env.example
+
+# ── Database files (contain live personal/security data) ─────────
+*.db
+*.sqlite3
+instance/
+
+# ── YOLO / ML model weights (large binary, download separately) ──
+*.pt
+*.pth
+*.onnx
+*.weights
+models/*.pt
+models/*.pth
+models/*.onnx
+
+# ── Video / image files ───────────────────────────────────────────
+recordings/
+backups/
+data/*.mp4
+data/*.avi
+data/*.mov
+data/*.mkv
+data/*.webm
+data/*.jpg
+data/*.jpeg
+data/*.png
+data/*.gif
+
+# ── Keep placeholder files in otherwise empty tracked dirs ───────
+!recordings/.gitkeep
+!backups/.gitkeep
+!data/.gitkeep
+
+# ── Testing / coverage ───────────────────────────────────────────
+.pytest_cache/
+.coverage
+htmlcov/
+
+# ── IDE / editor ─────────────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# ── Logs ─────────────────────────────────────────────────────────
+*.log
+logs/

@@ -1,0 +1,298 @@
+{% extends "base.html" %}
+{% block title %}Event History — SecureVision{% endblock %}
+{% set page_title = "Event History" %}
+{% set breadcrumbs = [("Dashboard", url_for("dashboard")), ("Event History", none)] %}
+
+{% block content %}
+
+<!-- Page header -->
+<div class="page-header">
+  <h4><i class="bi bi-clock-history" style="color:var(--c-yellow)"></i>
+    Event History
+    <span class="badge bg-secondary ms-1" style="font-size:.75rem; font-weight:500; padding:3px 10px;">
+      {{ total }}
+    </span>
+  </h4>
+  {% if events %}
+  <form method="POST" action="{{ url_for('bulk_delete_events') }}"
+        id="bulk-delete-form" onsubmit="return confirmBulkDelete()">
+    <button type="submit" class="btn btn-sm btn-outline-danger" id="bulk-delete-btn" disabled>
+      <i class="bi bi-trash"></i>
+      <span class="d-none d-sm-inline ms-1">Delete Selected</span>
+    </button>
+  </form>
+  {% endif %}
+</div>
+
+<!-- Filter bar -->
+<div class="filter-bar mb-4">
+  <form method="GET" action="{{ url_for('events') }}">
+    <div class="row g-2 align-items-end">
+      <div class="col-6 col-sm-3">
+        <label class="form-label">Camera</label>
+        <select name="camera_id" class="form-select form-select-sm">
+          <option value="">All cameras</option>
+          {% for cam in cameras %}
+            <option value="{{ cam.id }}" {% if selected_camera == cam.id %}selected{% endif %}>
+              {{ cam.name }}
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-6 col-sm-3">
+        <label class="form-label">Event type</label>
+        <select name="event_type" class="form-select form-select-sm">
+          <option value="">All types</option>
+          {% for et in event_types %}
+            <option value="{{ et }}" {% if selected_event_type == et %}selected{% endif %}>
+              {{ et | replace('_', ' ') | title }}
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-6 col-sm-2">
+        <label class="form-label">From</label>
+        <input type="date" name="date_from" value="{{ date_from }}"
+               class="form-control form-control-sm" />
+      </div>
+      <div class="col-6 col-sm-2">
+        <label class="form-label">To</label>
+        <input type="date" name="date_to" value="{{ date_to }}"
+               class="form-control form-control-sm" />
+      </div>
+      <div class="col-12 col-sm-2 d-flex gap-2">
+        <button type="submit" class="btn btn-sm btn-outline-secondary flex-grow-1">
+          <i class="bi bi-funnel"></i>
+          <span class="d-none d-sm-inline ms-1">Filter</span>
+        </button>
+        <a href="{{ url_for('events') }}" class="btn btn-sm btn-outline-secondary" title="Clear filters">
+          <i class="bi bi-x-lg"></i>
+        </a>
+      </div>
+    </div>
+  </form>
+</div>
+
+{% if events %}
+<!-- Events table -->
+<div class="sv-card">
+  <form id="events-form">
+    <div class="table-responsive">
+      <table class="table mb-0">
+        <thead>
+          <tr>
+            <th style="width:36px">
+              <input type="checkbox" id="select-all" class="form-check-input" />
+            </th>
+            <th>Time</th>
+            <th>Camera</th>
+            <th>Type</th>
+            <th class="hide-mobile">Zone</th>
+            <th class="hide-mobile">Confidence</th>
+            <th class="d-none d-xl-table-cell">Description</th>
+            <th style="width:36px">✓</th>
+            <th style="width:80px">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for event in events %}
+          <tr class="{% if not event.reviewed_status %}ev-unreviewed{% endif %}">
+            <td>
+              <input type="checkbox" name="event_ids" value="{{ event.id }}"
+                     class="form-check-input ev-checkbox" />
+            </td>
+            <td style="white-space:nowrap; color:var(--c-text2)">
+              <div style="font-size:.82rem">{{ event.timestamp.strftime('%m/%d/%Y') }}</div>
+              <div style="font-size:.72rem; color:var(--c-text3)">{{ event.timestamp.strftime('%H:%M:%S') }}</div>
+            </td>
+            <td style="font-size:.84rem">{{ event.camera.name }}</td>
+            <td>
+              {% if event.event_type == 'zone_entry' %}
+                <span class="badge ev-pill-zone">Zone Entry</span>
+              {% elif event.event_type == 'motion_detected' %}
+                <span class="badge ev-pill-motion">Motion</span>
+              {% elif event.event_type == 'camera_disconnect' %}
+                <span class="badge ev-pill-disc">Disconnect</span>
+              {% else %}
+                <span class="badge bg-secondary">{{ event.event_type | replace('_',' ') | title }}</span>
+              {% endif %}
+            </td>
+            <td class="hide-mobile" style="color:var(--c-text3); font-size:.82rem">
+              {{ event.zone_name or '—' }}
+            </td>
+            <td class="hide-mobile">
+              {% if event.confidence > 0 %}
+                <span style="color:var(--c-green); font-size:.82rem">{{ "%.0f"|format(event.confidence * 100) }}%</span>
+              {% else %}
+                <span style="color:var(--c-text3)">—</span>
+              {% endif %}
+            </td>
+            <td class="d-none d-xl-table-cell"
+                style="max-width:240px; font-size:.78rem; color:var(--c-text2); word-break:break-word">
+              {{ event.description }}
+            </td>
+            <td class="text-center">
+              {% if event.reviewed_status %}
+                <i class="bi bi-check-circle-fill" style="color:var(--c-green)"
+                   title="{{ event.notes or 'Reviewed' }}"></i>
+              {% else %}
+                <i class="bi bi-circle" style="color:var(--c-text3)"></i>
+              {% endif %}
+            </td>
+            <td>
+              <div class="d-flex gap-1">
+                {% if not event.reviewed_status %}
+                <button class="btn btn-xs btn-outline-success btn-icon"
+                        title="Mark reviewed"
+                        data-bs-toggle="modal"
+                        data-bs-target="#reviewModal"
+                        data-event-id="{{ event.id }}">
+                  <i class="bi bi-check2"></i>
+                </button>
+                {% else %}
+                  {% if event.notes %}
+                  <span title="{{ event.notes }}" style="cursor:help; color:var(--c-text3); font-size:.85rem">
+                    <i class="bi bi-chat-left-text"></i>
+                  </span>
+                  {% endif %}
+                {% endif %}
+                <form method="POST"
+                      action="{{ url_for('delete_event_route', event_id=event.id) }}"
+                      onsubmit="return confirm('Delete this event?')">
+                  <button class="btn btn-xs btn-outline-danger btn-icon" title="Delete">
+                    <i class="bi bi-trash"></i>
+                  </button>
+                </form>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </form>
+</div>
+
+<!-- Pagination -->
+<nav class="d-flex justify-content-between align-items-center mt-3 flex-wrap gap-2">
+  <small style="color:var(--c-text3)">
+    Showing {{ events|length }} of {{ total }} event(s) · Page {{ page }} / {{ total_pages }}
+  </small>
+  <ul class="pagination pagination-sm mb-0">
+    {% if page > 1 %}
+    <li class="page-item">
+      <a class="page-link"
+         href="{{ url_for('events', page=page-1,
+                 camera_id=selected_camera, event_type=selected_event_type,
+                 date_from=date_from, date_to=date_to) }}">
+        &laquo;
+      </a>
+    </li>
+    {% endif %}
+    {% for p in range([1, page-2]|max, [total_pages+1, page+3]|min) %}
+    <li class="page-item {% if p == page %}active{% endif %}">
+      <a class="page-link"
+         href="{{ url_for('events', page=p,
+                 camera_id=selected_camera, event_type=selected_event_type,
+                 date_from=date_from, date_to=date_to) }}">
+        {{ p }}
+      </a>
+    </li>
+    {% endfor %}
+    {% if page < total_pages %}
+    <li class="page-item">
+      <a class="page-link"
+         href="{{ url_for('events', page=page+1,
+                 camera_id=selected_camera, event_type=selected_event_type,
+                 date_from=date_from, date_to=date_to) }}">
+        &raquo;
+      </a>
+    </li>
+    {% endif %}
+  </ul>
+</nav>
+
+{% else %}
+<div class="sv-card">
+  <div class="empty-state">
+    <i class="bi bi-clock-history empty-state-icon"></i>
+    <div class="empty-state-title">No events found</div>
+    <div class="empty-state-desc">
+      {% if selected_camera or selected_event_type or date_from or date_to %}
+        No events match the current filters.
+      {% else %}
+        Events appear here when cameras detect activity.
+      {% endif %}
+    </div>
+    {% if selected_camera or selected_event_type or date_from or date_to %}
+    <a href="{{ url_for('events') }}" class="btn btn-sm btn-outline-secondary">
+      <i class="bi bi-x-circle me-1"></i>Clear filters
+    </a>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+
+<!-- ── Review modal ─────────────────────────────────────────────── -->
+<div class="modal fade" id="reviewModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <form method="POST" id="review-form" action="">
+        <div class="modal-header">
+          <h6 class="modal-title"><i class="bi bi-check2-circle me-2"></i>Mark as Reviewed</h6>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <label class="form-label">Operator notes <span style="color:var(--c-text3)">(optional)</span></label>
+          <textarea name="notes" rows="3" class="form-control"
+                    placeholder="Add a brief observation…"></textarea>
+        </div>
+        <div class="modal-footer">
+          <button type="submit" class="btn btn-sm btn-outline-success">
+            <i class="bi bi-check2 me-1"></i>Save Review
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">
+            Cancel
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  document.getElementById('reviewModal').addEventListener('show.bs.modal', function(e) {
+    document.getElementById('review-form').action = '/events/' + e.relatedTarget.dataset.eventId + '/review';
+  });
+
+  const selectAll     = document.getElementById('select-all');
+  const bulkDeleteBtn = document.getElementById('bulk-delete-btn');
+
+  if (selectAll) {
+    selectAll.addEventListener('change', function() {
+      document.querySelectorAll('.ev-checkbox').forEach(cb => cb.checked = this.checked);
+      updateBulkBtn();
+    });
+  }
+  document.querySelectorAll('.ev-checkbox').forEach(cb => cb.addEventListener('change', updateBulkBtn));
+
+  function updateBulkBtn() {
+    if (bulkDeleteBtn)
+      bulkDeleteBtn.disabled = !document.querySelectorAll('.ev-checkbox:checked').length;
+  }
+
+  function confirmBulkDelete() {
+    const checked = document.querySelectorAll('.ev-checkbox:checked').length;
+    if (!confirm(`Delete ${checked} selected event(s)?`)) return false;
+    const form = document.getElementById('bulk-delete-form');
+    document.querySelectorAll('.ev-checkbox:checked').forEach(cb => {
+      const h = document.createElement('input');
+      h.type = 'hidden'; h.name = 'event_ids'; h.value = cb.value;
+      form.appendChild(h);
+    });
+    return true;
+  }
+</script>
+{% endblock %}

@@ -1,0 +1,329 @@
+/**
+ * dashboard.js — camera stream control, recording control,
+ *                live stat polling, and alert panel.
+ *
+ * On page load:
+ *  1. /api/cameras/status  → restore running cameras + recording badges
+ *  2. /api/stats           → populate the 6 summary counters
+ *  3. /api/alerts          → populate the alert panel immediately
+ *
+ * Then poll all three on intervals.
+ */
+
+'use strict';
+
+const STATS_INTERVAL_MS  = 4000;
+const ALERTS_INTERVAL_MS = 4000;
+const STATUS_INTERVAL_MS = 3000;
+
+/* ── Camera monitoring start / stop ─────────────────────────────── */
+
+function startCamera(cameraId) {
+  const btn = document.getElementById(`btn-start-${cameraId}`);
+  if (btn) { btn.disabled = true; btn.innerHTML = '<i class="bi bi-hourglass-split"></i>'; }
+
+  fetch(`/cameras/${cameraId}/start`, { method: 'POST' })
+    .then(r => r.json())
+    .then(data => {
+      if (data.error) {
+        showToast('error', data.error);
+        if (btn) { btn.disabled = false; btn.innerHTML = '<i class="bi bi-play-fill"></i> Start'; }
+        return;
+      }
+      if (data.status === 'started' || data.status === 'already_running') {
+        attachStream(cameraId);
+        setRunning(cameraId, true);
+      }
+    })
+    .catch(err => {
+      console.error('Start camera error:', err);
+      if (btn) { btn.disabled = false; btn.innerHTML = '<i class="bi bi-play-fill"></i> Start'; }
+    });
+}
+
+function stopCamera(cameraId) {
+  const btn = document.getElementById(`btn-stop-${cameraId}`);
+  if (btn) btn.disabled = true;
+
+  fetch(`/cameras/${cameraId}/stop`, { method: 'POST' })
+    .then(r => r.json())
+    .then(() => {
+      detachStream(cameraId);
+      setRunning(cameraId, false);
+      setRecordingUI(cameraId, false, 0);
+    })
+    .catch(err => console.error('Stop camera error:', err))
+    .finally(() => { if (btn) btn.disabled = false; });
+}
+
+function attachStream(cameraId) {
+  const img = document.getElementById(`stream-${cameraId}`);
+  if (!img) return;
+  img.src = `/stream/${cameraId}?t=${Date.now()}`;
+  img.style.display = 'block';
+  const ph = document.getElementById(`placeholder-${cameraId}`);
+  if (ph) ph.style.display = 'none';
+}
+
+function detachStream(cameraId) {
+  const img = document.getElementById(`stream-${cameraId}`);
+  if (img) { img.src = ''; img.style.display = 'none'; }
+  const ph = document.getElementById(`placeholder-${cameraId}`);
+  if (ph) ph.style.display = '';
+}
+
+function handleStreamError(cameraId) {
+  const img = document.getElementById(`stream-${cameraId}`);
+  if (img && img.src && !img.src.endsWith('/')) {
+    img.style.display = 'none';
+    const ph = document.getElementById(`placeholder-${cameraId}`);
+    if (ph) ph.style.display = '';
+  }
+}
+
+function setRunning(cameraId, running) {
+  const badge    = document.getElementById(`status-badge-${cameraId}`);
+  const btnStart = document.getElementById(`btn-start-${cameraId}`);
+  const btnStop  = document.getElementById(`btn-stop-${cameraId}`);
+  const btnRecStart = document.getElementById(`btn-rec-start-${cameraId}`);
+
+  if (running) {
+    if (badge) { badge.textContent = 'running'; badge.className = 'badge bg-success badge-pulse'; }
+    if (btnStart) btnStart.style.display = 'none';
+    if (btnStop)  { btnStop.style.display = ''; btnStop.disabled = false; }
+    if (btnRecStart) btnRecStart.style.display = '';
+  } else {
+    if (badge) { badge.textContent = 'stopped'; badge.className = 'badge bg-secondary'; }
+    if (btnStop)   btnStop.style.display = 'none';
+    if (btnStart)  { btnStart.style.display = ''; btnStart.disabled = false;
+                     btnStart.innerHTML = '<i class="bi bi-play-fill"></i> Start'; }
+    if (btnRecStart) btnRecStart.style.display = 'none';
+    // Clear stat badges
+    const pBadge = document.getElementById(`persons-badge-${cameraId}`);
+    if (pBadge) pBadge.classList.add('d-none');
+    const mBadge = document.getElementById(`motion-badge-${cameraId}`);
+    if (mBadge) mBadge.classList.add('d-none');
+  }
+}
+
+/* ── Recording controls ──────────────────────────────────────────── */
+
+function startRecording(cameraId) {
+  const btn = document.getElementById(`btn-rec-start-${cameraId}`);
+  if (btn) btn.disabled = true;
+
+  fetch(`/cameras/${cameraId}/record/start`, { method: 'POST' })
+    .then(r => r.json())
+    .then(data => {
+      if (data.error) {
+        showToast('error', data.error);
+      } else {
+        setRecordingUI(cameraId, true, 0);
+        showToast('success', 'Recording started.');
+      }
+    })
+    .catch(err => console.error('Start recording error:', err))
+    .finally(() => { if (btn) btn.disabled = false; });
+}
+
+function stopRecording(cameraId) {
+  const btn = document.getElementById(`btn-rec-stop-${cameraId}`);
+  if (btn) btn.disabled = true;
+
+  fetch(`/cameras/${cameraId}/record/stop`, { method: 'POST' })
+    .then(r => r.json())
+    .then(() => {
+      setRecordingUI(cameraId, false, 0);
+      showToast('success', 'Recording saved.');
+    })
+    .catch(err => console.error('Stop recording error:', err))
+    .finally(() => { if (btn) btn.disabled = false; });
+}
+
+function setRecordingUI(cameraId, isRecording, elapsedSec) {
+  const recBadge   = document.getElementById(`rec-badge-${cameraId}`);
+  const recTime    = document.getElementById(`rec-time-${cameraId}`);
+  const btnRecStart= document.getElementById(`btn-rec-start-${cameraId}`);
+  const btnRecStop = document.getElementById(`btn-rec-stop-${cameraId}`);
+
+  if (isRecording) {
+    if (recBadge) recBadge.classList.remove('d-none');
+    if (recTime)  recTime.textContent = formatDuration(elapsedSec);
+    if (btnRecStart) btnRecStart.style.display = 'none';
+    if (btnRecStop)  { btnRecStop.style.display = ''; btnRecStop.disabled = false; }
+  } else {
+    if (recBadge)   recBadge.classList.add('d-none');
+    if (btnRecStop) btnRecStop.style.display = 'none';
+    // Only show record button if camera is running
+    const statusBadge = document.getElementById(`status-badge-${cameraId}`);
+    if (btnRecStart && statusBadge && statusBadge.textContent === 'running') {
+      btnRecStart.style.display = '';
+    }
+  }
+}
+
+function formatDuration(totalSec) {
+  const m = Math.floor(totalSec / 60);
+  const s = Math.floor(totalSec % 60);
+  return `${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+}
+
+/* ── Per-camera status polling ───────────────────────────────────── */
+
+function fetchCameraStatuses() {
+  fetch('/api/cameras/status')
+    .then(r => r.json())
+    .then(statusMap => {
+      for (const [camIdStr, info] of Object.entries(statusMap)) {
+        const cameraId = parseInt(camIdStr);
+        const badge = document.getElementById(`status-badge-${cameraId}`);
+
+        if (info.is_running) {
+          // Restore stream if page was reloaded while camera was running
+          const img = document.getElementById(`stream-${cameraId}`);
+          if (img && (!img.src || img.src.endsWith('/'))) {
+            attachStream(cameraId);
+          }
+          if (badge) { badge.textContent = 'running'; badge.className = 'badge bg-success badge-pulse'; }
+          const btnStart = document.getElementById(`btn-start-${cameraId}`);
+          const btnStop  = document.getElementById(`btn-stop-${cameraId}`);
+          if (btnStart) btnStart.style.display = 'none';
+          if (btnStop)  btnStop.style.display  = '';
+
+        } else if (info.status && info.status.startsWith('error')) {
+          if (badge) { badge.textContent = 'error'; badge.className = 'badge bg-danger'; }
+          detachStream(cameraId);
+          const btnStart = document.getElementById(`btn-start-${cameraId}`);
+          const btnStop  = document.getElementById(`btn-stop-${cameraId}`);
+          if (btnStart) { btnStart.style.display = ''; btnStart.disabled = false;
+                          btnStart.innerHTML = '<i class="bi bi-play-fill"></i> Start'; }
+          if (btnStop) btnStop.style.display = 'none';
+        }
+
+        // Person count badge
+        const pBadge = document.getElementById(`persons-badge-${cameraId}`);
+        const pCount = document.getElementById(`persons-count-${cameraId}`);
+        if (pBadge && pCount) {
+          if (info.is_running && info.person_count > 0) {
+            pCount.textContent = info.person_count;
+            pBadge.classList.remove('d-none');
+          } else {
+            pBadge.classList.add('d-none');
+          }
+        }
+
+        // Motion badge
+        const mBadge = document.getElementById(`motion-badge-${cameraId}`);
+        if (mBadge) {
+          if (info.is_running && info.motion_active) mBadge.classList.remove('d-none');
+          else mBadge.classList.add('d-none');
+        }
+
+        // Recording badge + buttons
+        setRecordingUI(cameraId, info.is_recording, info.recording_elapsed || 0);
+      }
+    })
+    .catch(() => {});
+}
+
+/* ── Dashboard stats ─────────────────────────────────────────────── */
+
+function fetchStats() {
+  fetch('/api/stats')
+    .then(r => r.json())
+    .then(d => {
+      setText('stat-active-cameras', d.active_cameras);
+      setText('stat-persons',        d.persons_detected);
+      setText('stat-total-events',   d.total_events);
+      setText('stat-unreviewed',     d.unreviewed_events);
+      setText('stat-recordings',     d.total_recordings);
+      setText('stat-active-recs',    d.active_recordings);
+    })
+    .catch(() => {});
+}
+
+function setText(id, val) {
+  const el = document.getElementById(id);
+  if (el) el.textContent = val;
+}
+
+/* ── Alert panel ─────────────────────────────────────────────────── */
+
+const EVENT_TYPE_LABELS = {
+  zone_entry:        { label: 'Zone Entry',   cls: 'bg-danger' },
+  motion_detected:   { label: 'Motion',       cls: 'bg-warning text-dark' },
+  camera_disconnect: { label: 'Disconnect',   cls: 'bg-dark border border-secondary' },
+};
+
+function fetchAlerts() {
+  fetch('/api/alerts')
+    .then(r => r.json())
+    .then(alerts => {
+      const list    = document.getElementById('alert-list');
+      const noAlert = document.getElementById('no-alerts');
+      if (!list) return;
+      if (!alerts.length) { if (noAlert) noAlert.style.display = ''; return; }
+      if (noAlert) noAlert.style.display = 'none';
+
+      list.innerHTML = alerts.map(a => {
+        const meta = EVENT_TYPE_LABELS[a.event_type] || { label: a.event_type, cls: 'bg-secondary' };
+        const zone = a.zone_name ? `Zone: ${escHtml(a.zone_name)} · ` : '';
+        const conf = a.confidence > 0 ? `${(a.confidence * 100).toFixed(0)}%` : '';
+        return `
+          <div class="card bg-black border-danger mb-2">
+            <div class="card-body py-2 px-3">
+              <div class="d-flex justify-content-between align-items-start">
+                <span class="badge ${meta.cls}" style="font-size:.65rem">${meta.label}</span>
+                <small class="text-secondary ms-1" style="font-size:.68rem">${escHtml(a.timestamp)}</small>
+              </div>
+              <p class="mb-0 mt-1 small">${escHtml(a.description)}</p>
+              <small class="text-secondary" style="font-size:.68rem">${zone}${conf}</small>
+            </div>
+          </div>`;
+      }).join('');
+    })
+    .catch(() => {});
+}
+
+function escHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/* ── Toast helper ────────────────────────────────────────────────── */
+
+function showToast(type, message) {
+  const bg = type === 'error' ? 'bg-danger' : 'bg-success';
+  let container = document.getElementById('toast-container');
+  if (!container) {
+    container = document.createElement('div');
+    container.id = 'toast-container';
+    container.className = 'position-fixed bottom-0 end-0 p-3';
+    container.style.zIndex = '9999';
+    document.body.appendChild(container);
+  }
+  const id = `toast-${Date.now()}`;
+  container.insertAdjacentHTML('beforeend', `
+    <div id="${id}" class="toast align-items-center text-white ${bg} border-0" role="alert">
+      <div class="d-flex">
+        <div class="toast-body">${escHtml(message)}</div>
+        <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button>
+      </div>
+    </div>`);
+  new bootstrap.Toast(document.getElementById(id), { delay: 4000 }).show();
+}
+
+/* ── Initialization ──────────────────────────────────────────────── */
+
+document.addEventListener('DOMContentLoaded', () => {
+  fetchStats();
+  fetchAlerts();
+  fetchCameraStatuses();
+
+  setInterval(fetchStats,          STATS_INTERVAL_MS);
+  setInterval(fetchAlerts,         ALERTS_INTERVAL_MS);
+  setInterval(fetchCameraStatuses, STATUS_INTERVAL_MS);
+});

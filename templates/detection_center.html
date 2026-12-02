@@ -1,0 +1,220 @@
+{% extends "base.html" %}
+{% block title %}Detection Center — SecureVision{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <h4><i class="bi bi-person-bounding-box text-warning me-2"></i>Detection Center</h4>
+</div>
+
+<!-- Detection settings summary -->
+<div class="row g-3 mb-4">
+  <div class="col-sm-6 col-lg-3">
+    <div class="sv-stat-card">
+      <div class="sv-stat-icon" style="background:rgba(220,53,69,0.15); color:#dc3545;">
+        <i class="bi bi-camera-video-fill"></i>
+      </div>
+      <div>
+        <div class="sv-stat-val" id="stat-active-cameras">—</div>
+        <div class="sv-stat-label">Active Cameras</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-sm-6 col-lg-3">
+    <div class="sv-stat-card">
+      <div class="sv-stat-icon" style="background:rgba(34,197,94,0.15); color:#22c55e;">
+        <i class="bi bi-person-fill"></i>
+      </div>
+      <div>
+        <div class="sv-stat-val" id="stat-persons">—</div>
+        <div class="sv-stat-label">People Detected Now</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-sm-6 col-lg-3">
+    <div class="sv-stat-card">
+      <div class="sv-stat-icon" style="background:rgba(234,179,8,0.15); color:#eab308;">
+        <i class="bi bi-bullseye"></i>
+      </div>
+      <div>
+        <div class="sv-stat-val">{{ (confidence_threshold | float * 100) | int }}%</div>
+        <div class="sv-stat-label">Confidence Threshold</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-sm-6 col-lg-3">
+    <div class="sv-stat-card">
+      <div class="sv-stat-icon" style="background:rgba(99,102,241,0.15); color:#818cf8;">
+        <i class="bi bi-speedometer"></i>
+      </div>
+      <div>
+        <div class="sv-stat-val">{{ fps_limit }}</div>
+        <div class="sv-stat-label">FPS Limit</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="row g-3">
+  <!-- Camera detection status table -->
+  <div class="col-lg-7">
+    <div class="sv-card">
+      <div class="sv-card-header">
+        <span><i class="bi bi-table me-2"></i>Camera Detection Status</span>
+        <a href="{{ url_for('settings') }}" class="btn btn-xs btn-outline-secondary">
+          <i class="bi bi-gear me-1"></i>Tune
+        </a>
+      </div>
+      <div class="sv-card-body p-0">
+        {% if cameras %}
+        <table class="table table-dark table-hover small mb-0" style="border-color:#1e1e24">
+          <thead style="background:#0d0d0f">
+            <tr class="text-secondary" style="font-size:0.72rem; text-transform:uppercase; letter-spacing:.05em;">
+              <th class="ps-3">Camera</th>
+              <th>Status</th>
+              <th>People</th>
+              <th>Motion</th>
+              <th class="pe-3">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for cam in cameras %}
+            {% set svc = service_status.get(cam.id, {}) %}
+            <tr>
+              <td class="ps-3">
+                <div class="fw-semibold">{{ cam.name }}</div>
+                <div class="text-secondary" style="font-size:0.68rem">{{ cam.location_label or 'No label' }}</div>
+              </td>
+              <td>
+                <span id="status-badge-{{ cam.id }}"
+                      class="badge {% if svc.get('status') == 'running' %}bg-success{% elif 'error' in svc.get('status','') %}bg-danger{% else %}bg-secondary{% endif %}">
+                  {{ svc.get('status', 'stopped') }}
+                </span>
+              </td>
+              <td>
+                <span id="persons-badge-{{ cam.id }}" class="badge bg-success {% if not svc.get('persons') %}d-none{% endif %}">
+                  <i class="bi bi-person-fill"></i>
+                  <span id="persons-count-{{ cam.id }}">{{ svc.get('persons', 0) }}</span>
+                </span>
+                {% if not svc.get('persons') %}<span class="text-secondary">—</span>{% endif %}
+              </td>
+              <td>
+                <span id="motion-badge-{{ cam.id }}" class="badge bg-warning text-dark {% if not svc.get('motion') %}d-none{% endif %}">Motion</span>
+                {% if not svc.get('motion') %}<span class="text-secondary">—</span>{% endif %}
+              </td>
+              <td class="pe-3">
+                <div class="d-flex gap-1">
+                  <button class="btn btn-xs btn-success" id="btn-start-{{ cam.id }}"
+                          onclick="startCamera({{ cam.id }})"
+                          {% if svc.get('status') == 'running' %}style="display:none"{% endif %}>
+                    <i class="bi bi-play-fill"></i>
+                  </button>
+                  <button class="btn btn-xs btn-danger" id="btn-stop-{{ cam.id }}"
+                          onclick="stopCamera({{ cam.id }})"
+                          {% if svc.get('status') != 'running' %}style="display:none"{% endif %}>
+                    <i class="bi bi-stop-fill"></i>
+                  </button>
+                  <span id="btn-rec-start-{{ cam.id }}" style="display:none"></span>
+                  <span id="btn-rec-stop-{{ cam.id }}" style="display:none"></span>
+                  <span id="rec-badge-{{ cam.id }}" class="d-none"></span>
+                </div>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        {% else %}
+        <div class="text-center text-secondary py-4">
+          <i class="bi bi-camera-video-off" style="font-size:2rem"></i>
+          <div class="mt-2 small">No cameras configured.</div>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <!-- Model info -->
+  <div class="col-lg-5">
+    <div class="sv-card mb-3">
+      <div class="sv-card-header"><span><i class="bi bi-cpu me-2"></i>YOLO Model</span></div>
+      <div class="sv-card-body">
+        <dl class="row small mb-0">
+          <dt class="col-6 text-secondary">Model</dt>
+          <dd class="col-6">YOLO11n</dd>
+          <dt class="col-6 text-secondary">Dataset</dt>
+          <dd class="col-6">COCO (80 classes)</dd>
+          <dt class="col-6 text-secondary">Person class</dt>
+          <dd class="col-6">Index 0</dd>
+          <dt class="col-6 text-secondary">Confidence</dt>
+          <dd class="col-6">{{ confidence_threshold }}</dd>
+          <dt class="col-6 text-secondary">FPS limit</dt>
+          <dd class="col-6">{{ fps_limit }} fps</dd>
+          <dt class="col-6 text-secondary">Frame width</dt>
+          <dd class="col-6">640 px</dd>
+        </dl>
+        <a href="{{ url_for('settings') }}" class="btn btn-sm btn-outline-warning w-100 mt-3">
+          <i class="bi bi-sliders me-1"></i>Adjust Detection Settings
+        </a>
+      </div>
+    </div>
+
+    <div class="sv-card">
+      <div class="sv-card-header"><span><i class="bi bi-info-circle me-2"></i>Detection Pipeline</span></div>
+      <div class="sv-card-body small text-secondary">
+        <div class="d-flex align-items-start gap-2 mb-2">
+          <span class="badge bg-danger mt-1 flex-shrink-0" style="font-size:0.6rem">1</span>
+          <span>VideoCapture reads frames from webcam, file, or RTSP stream</span>
+        </div>
+        <div class="d-flex align-items-start gap-2 mb-2">
+          <span class="badge bg-danger mt-1 flex-shrink-0" style="font-size:0.6rem">2</span>
+          <span>Frames resized to 640 px wide, aspect ratio preserved</span>
+        </div>
+        <div class="d-flex align-items-start gap-2 mb-2">
+          <span class="badge bg-danger mt-1 flex-shrink-0" style="font-size:0.6rem">3</span>
+          <span>YOLO11n inference filters to class 0 (person) above threshold</span>
+        </div>
+        <div class="d-flex align-items-start gap-2 mb-2">
+          <span class="badge bg-danger mt-1 flex-shrink-0" style="font-size:0.6rem">4</span>
+          <span>MOG2 background subtraction detects motion regions</span>
+        </div>
+        <div class="d-flex align-items-start gap-2">
+          <span class="badge bg-danger mt-1 flex-shrink-0" style="font-size:0.6rem">5</span>
+          <span>Foot-point geometry tests each detection against zone polygons</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+  fetch('/api/stats').then(r => r.json()).then(d => {
+    const ac = document.getElementById('stat-active-cameras');
+    const pe = document.getElementById('stat-persons');
+    if (ac) ac.textContent = d.active_cameras;
+    if (pe) pe.textContent = d.persons_detected;
+  });
+  fetch('/api/cameras/status').then(r => r.json()).then(statusMap => {
+    for (const [id, info] of Object.entries(statusMap)) {
+      const badge = document.getElementById(`status-badge-${id}`);
+      if (badge && info.is_running) {
+        badge.textContent = 'running';
+        badge.className = 'badge bg-success';
+      }
+    }
+  });
+});
+// Minimal camera start/stop for this page
+function startCamera(id) {
+  fetch(`/cameras/${id}/start`,{method:'POST'}).then(r=>r.json()).then(()=>location.reload());
+}
+function stopCamera(id) {
+  fetch(`/cameras/${id}/stop`,{method:'POST'}).then(r=>r.json()).then(()=>location.reload());
+}
+function startRecording(){}
+function stopRecording(){}
+function handleStreamError(){}
+function setRecordingUI(){}
+</script>
+{% endblock %}

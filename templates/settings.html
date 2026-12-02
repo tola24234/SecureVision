@@ -1,0 +1,281 @@
+{% extends "base.html" %}
+{% block title %}Settings — SecureVision{% endblock %}
+{% set page_title = "Settings" %}
+{% set breadcrumbs = [("Dashboard", url_for("dashboard")), ("Settings", none)] %}
+
+{% block content %}
+
+<div class="page-header">
+  <h4><i class="bi bi-gear-fill" style="color:var(--c-text3)"></i> Settings</h4>
+  <p class="mb-0" style="font-size:.8rem; color:var(--c-text3)">
+    Confidence and sensitivity apply immediately. FPS and cooldown apply to newly started cameras.
+  </p>
+</div>
+
+<form method="POST" action="{{ url_for('settings') }}" novalidate>
+<div class="row g-4">
+
+  <!-- Left column -->
+  <div class="col-lg-6">
+
+    <!-- Detection -->
+    <div class="settings-section">
+      <div class="settings-section-header">
+        <div class="settings-section-icon" style="background:var(--c-red-soft); color:var(--c-red)">
+          <i class="bi bi-person-bounding-box"></i>
+        </div>
+        Detection
+      </div>
+      <div class="settings-section-body">
+        <div class="settings-field">
+          <label class="form-label">
+            YOLO Confidence Threshold
+            <span class="ms-2 fw-normal" style="color:var(--c-text3); font-size:.75rem">
+              current: <strong id="conf-display" style="color:var(--c-text)">{{ confidence_threshold }}</strong>
+            </span>
+          </label>
+          <div class="d-flex gap-2 align-items-center">
+            <input type="range" class="form-range flex-grow-1"
+                   id="conf-range" min="0.10" max="0.99" step="0.01"
+                   value="{{ confidence_threshold }}"
+                   oninput="syncConf(this.value)"
+                   style="accent-color:var(--c-red)" />
+            <input type="number" name="confidence_threshold" id="conf-num"
+                   step="0.01" min="0.10" max="0.99"
+                   value="{{ confidence_threshold }}"
+                   oninput="syncConf(this.value)"
+                   style="width:72px"
+                   class="form-control form-control-sm {% if errors.confidence_threshold %}is-invalid{% endif %}" />
+          </div>
+          {% if errors.confidence_threshold %}
+            <div class="invalid-feedback d-block">{{ errors.confidence_threshold }}</div>
+          {% else %}
+            <div class="form-text">0.10 (most detections) → 0.99 (only high-confidence). Default: 0.45</div>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+
+    <!-- Motion -->
+    <div class="settings-section">
+      <div class="settings-section-header">
+        <div class="settings-section-icon" style="background:var(--c-yellow-soft); color:var(--c-yellow)">
+          <i class="bi bi-activity"></i>
+        </div>
+        Motion Detection
+      </div>
+      <div class="settings-section-body">
+        <div class="settings-field">
+          <label class="form-label">
+            Sensitivity (MOG2 var threshold)
+            <span class="ms-2 fw-normal" style="color:var(--c-text3); font-size:.75rem">
+              current: <strong id="ms-display" style="color:var(--c-text)">{{ motion_sensitivity }}</strong>
+            </span>
+          </label>
+          <div class="d-flex gap-2 align-items-center">
+            <input type="range" class="form-range flex-grow-1"
+                   id="ms-range" min="10" max="200" step="1"
+                   value="{{ motion_sensitivity }}"
+                   oninput="syncMs(this.value)"
+                   style="accent-color:var(--c-yellow)" />
+            <input type="number" name="motion_sensitivity" id="ms-num"
+                   step="1" min="10" max="200"
+                   value="{{ motion_sensitivity }}"
+                   oninput="syncMs(this.value)"
+                   style="width:72px"
+                   class="form-control form-control-sm {% if errors.motion_sensitivity %}is-invalid{% endif %}" />
+          </div>
+          {% if errors.motion_sensitivity %}
+            <div class="invalid-feedback d-block">{{ errors.motion_sensitivity }}</div>
+          {% else %}
+            <div class="form-text">Lower = more sensitive. Range: 10–200. Default: 40</div>
+          {% endif %}
+        </div>
+        <div class="d-flex align-items-center gap-3 p-3 rounded"
+             style="background:rgba(255,255,255,.03); border:1px solid var(--c-border)">
+          <div class="form-check form-switch mb-0">
+            <input class="form-check-input" type="checkbox" role="switch"
+                   name="motion_events_enabled" id="motion-events-toggle"
+                   {% if motion_events_enabled %}checked{% endif %} />
+          </div>
+          <label class="form-check-label mb-0" for="motion-events-toggle" style="cursor:pointer">
+            <div style="font-size:.84rem; font-weight:500">Generate motion events</div>
+            <div class="form-text mb-0">Save a database record each time motion is detected</div>
+          </label>
+        </div>
+      </div>
+    </div>
+
+    <!-- Video / FPS -->
+    <div class="settings-section">
+      <div class="settings-section-header">
+        <div class="settings-section-icon" style="background:var(--c-blue-soft); color:var(--c-blue)">
+          <i class="bi bi-camera-video-fill"></i>
+        </div>
+        Video Processing
+      </div>
+      <div class="settings-section-body">
+        <div class="settings-field" style="margin-bottom:0">
+          <label class="form-label">Frame Processing Rate (FPS limit)</label>
+          <input type="number" name="fps_limit"
+                 step="1" min="1" max="60" value="{{ fps_limit }}"
+                 class="form-control {% if errors.fps_limit %}is-invalid{% endif %}" />
+          {% if errors.fps_limit %}
+            <div class="invalid-feedback">{{ errors.fps_limit }}</div>
+          {% else %}
+            <div class="form-text">1–60. Lower values reduce CPU load. Default: 15</div>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+
+  </div><!-- /left col -->
+
+  <!-- Right column -->
+  <div class="col-lg-6">
+
+    <!-- Alert cooldown -->
+    <div class="settings-section">
+      <div class="settings-section-header">
+        <div class="settings-section-icon" style="background:var(--c-purple-soft); color:var(--c-purple)">
+          <i class="bi bi-bell-fill"></i>
+        </div>
+        Alert Cooldown
+      </div>
+      <div class="settings-section-body">
+        <div class="settings-field" style="margin-bottom:0">
+          <label class="form-label">Cooldown Duration (seconds)</label>
+          <input type="number" name="cooldown_seconds"
+                 step="1" min="1" max="3600" value="{{ cooldown_seconds }}"
+                 class="form-control {% if errors.cooldown_seconds %}is-invalid{% endif %}" />
+          {% if errors.cooldown_seconds %}
+            <div class="invalid-feedback">{{ errors.cooldown_seconds }}</div>
+          {% else %}
+            <div class="form-text">Min. seconds between alerts per camera/zone. Range: 1–3600. Default: 10</div>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+
+    <!-- Event retention -->
+    <div class="settings-section">
+      <div class="settings-section-header">
+        <div class="settings-section-icon" style="background:var(--c-teal-soft); color:var(--c-teal)">
+          <i class="bi bi-database-fill"></i>
+        </div>
+        Event Retention
+      </div>
+      <div class="settings-section-body">
+        <div class="settings-field" style="margin-bottom:0">
+          <label class="form-label">Retention period (days)</label>
+          <input type="number" name="event_retention_days"
+                 step="1" min="0" max="3650" value="{{ event_retention_days }}"
+                 class="form-control {% if errors.event_retention_days %}is-invalid{% endif %}" />
+          {% if errors.event_retention_days %}
+            <div class="invalid-feedback">{{ errors.event_retention_days }}</div>
+          {% else %}
+            <div class="form-text">Events older than this are purged when you save. Set to <strong>0</strong> to keep all.</div>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+
+    <!-- Recording -->
+    <div class="settings-section">
+      <div class="settings-section-header">
+        <div class="settings-section-icon" style="background:var(--c-red-soft); color:var(--c-red)">
+          <i class="bi bi-record-circle-fill"></i>
+        </div>
+        Video Recording
+      </div>
+      <div class="settings-section-body">
+        <div class="row g-3">
+          <div class="col-sm-4">
+            <label class="form-label">Pre-event buffer (s)</label>
+            <input type="number" name="rec_pre_buffer_sec"
+                   step="1" min="0" max="60" value="{{ rec_pre_buffer_sec }}"
+                   class="form-control {% if errors.rec_pre_buffer_sec %}is-invalid{% endif %}" />
+            {% if errors.rec_pre_buffer_sec %}
+              <div class="invalid-feedback">{{ errors.rec_pre_buffer_sec }}</div>
+            {% else %}
+              <div class="form-text">0–60 · Default: 5</div>
+            {% endif %}
+          </div>
+          <div class="col-sm-4">
+            <label class="form-label">Post-event (s)</label>
+            <input type="number" name="rec_post_event_sec"
+                   step="1" min="1" max="300" value="{{ rec_post_event_sec }}"
+                   class="form-control {% if errors.rec_post_event_sec %}is-invalid{% endif %}" />
+            {% if errors.rec_post_event_sec %}
+              <div class="invalid-feedback">{{ errors.rec_post_event_sec }}</div>
+            {% else %}
+              <div class="form-text">1–300 · Default: 10</div>
+            {% endif %}
+          </div>
+          <div class="col-sm-4">
+            <label class="form-label">Max duration (s)</label>
+            <input type="number" name="rec_max_duration_sec"
+                   step="1" min="10" max="7200" value="{{ rec_max_duration_sec }}"
+                   class="form-control {% if errors.rec_max_duration_sec %}is-invalid{% endif %}" />
+            {% if errors.rec_max_duration_sec %}
+              <div class="invalid-feedback">{{ errors.rec_max_duration_sec }}</div>
+            {% else %}
+              <div class="form-text">10–7200 · Default: 300</div>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Save button -->
+    <button type="submit" class="btn btn-danger w-100 py-2 mt-1">
+      <i class="bi bi-floppy2-fill me-2"></i>Save All Settings
+    </button>
+
+    <!-- Security notes -->
+    <div class="settings-section mt-4" style="border-color:rgba(220,53,69,0.2)">
+      <div class="settings-section-header" style="color:var(--c-red)">
+        <div class="settings-section-icon" style="background:var(--c-red-soft); color:var(--c-red)">
+          <i class="bi bi-shield-exclamation"></i>
+        </div>
+        Security Notes
+      </div>
+      <div class="settings-section-body" style="font-size:.82rem; color:var(--c-text3); line-height:1.9">
+        <div class="d-flex gap-2 mb-1">
+          <i class="bi bi-dot" style="color:var(--c-red); flex-shrink:0"></i>
+          Change the default <code>admin</code> password immediately.
+        </div>
+        <div class="d-flex gap-2 mb-1">
+          <i class="bi bi-dot" style="color:var(--c-red); flex-shrink:0"></i>
+          Keep <code>.env</code> secure — never commit it.
+        </div>
+        <div class="d-flex gap-2 mb-1">
+          <i class="bi bi-dot" style="color:var(--c-red); flex-shrink:0"></i>
+          All alerts require human review before action.
+        </div>
+        <div class="d-flex gap-2">
+          <i class="bi bi-dot" style="color:var(--c-red); flex-shrink:0"></i>
+          Use only cameras and footage you are authorized to process.
+        </div>
+      </div>
+    </div>
+
+  </div><!-- /right col -->
+</div><!-- /row -->
+</form>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function syncConf(v) {
+  document.getElementById('conf-range').value   = v;
+  document.getElementById('conf-num').value     = v;
+  document.getElementById('conf-display').textContent = parseFloat(v).toFixed(2);
+}
+function syncMs(v) {
+  document.getElementById('ms-range').value   = v;
+  document.getElementById('ms-num').value     = v;
+  document.getElementById('ms-display').textContent = v;
+}
+</script>
+{% endblock %}

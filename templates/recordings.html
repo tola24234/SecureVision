@@ -1,0 +1,175 @@
+{% extends "base.html" %}
+{% block title %}Recordings — SecureVision{% endblock %}
+{% set page_title = "Recordings" %}
+{% set breadcrumbs = [("Dashboard", url_for("dashboard")), ("Recordings", none)] %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+  <h6 class="mb-0 text-secondary">
+    <i class="bi bi-film me-1 text-info"></i> Recorded Clips
+    <span class="badge bg-secondary ms-2">{{ total }}</span>
+  </h6>
+  <a href="{{ url_for('dashboard') }}" class="btn btn-sm btn-outline-secondary">
+    <i class="bi bi-speedometer2 me-1"></i> Dashboard
+  </a>
+</div>
+
+<!-- Filter bar -->
+<form method="GET" action="{{ url_for('recordings') }}" class="card bg-black border-secondary p-3 mb-3">
+  <div class="row g-2 align-items-end">
+    <div class="col-sm-4">
+      <label class="form-label small text-secondary mb-1">Camera</label>
+      <select name="camera_id" class="form-select form-select-sm bg-dark text-light border-secondary">
+        <option value="">All cameras</option>
+        {% for cam in cameras %}
+          <option value="{{ cam.id }}" {% if selected_camera == cam.id %}selected{% endif %}>
+            {{ cam.name }}
+          </option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-sm-3">
+      <label class="form-label small text-secondary mb-1">Trigger type</label>
+      <select name="trigger" class="form-select form-select-sm bg-dark text-light border-secondary">
+        <option value="">All</option>
+        <option value="manual" {% if selected_trigger == 'manual' %}selected{% endif %}>Manual</option>
+        <option value="event"  {% if selected_trigger == 'event'  %}selected{% endif %}>Event</option>
+      </select>
+    </div>
+    <div class="col-sm-3 d-flex gap-2">
+      <button type="submit" class="btn btn-sm btn-outline-secondary flex-grow-1">
+        <i class="bi bi-funnel"></i> Filter
+      </button>
+      <a href="{{ url_for('recordings') }}" class="btn btn-sm btn-outline-secondary">
+        <i class="bi bi-x"></i>
+      </a>
+    </div>
+  </div>
+</form>
+
+{% if recordings %}
+  <div class="row g-3">
+    {% for rec in recordings %}
+    <div class="col-sm-6 col-lg-4 col-xl-3">
+      <div class="card bg-black border-secondary h-100">
+
+        <!-- Thumbnail -->
+        <div style="position:relative; background:#111; height:160px; overflow:hidden; cursor:pointer;"
+             onclick="window.location='{{ url_for('play_recording', recording_id=rec.id) }}'">
+          <img src="{{ url_for('serve_thumbnail', recording_id=rec.id) }}"
+               class="w-100 h-100"
+               style="object-fit:cover; opacity:0.85;"
+               onerror="this.style.display='none'" />
+          <div style="position:absolute; inset:0; display:flex; align-items:center; justify-content:center;">
+            <div class="bg-dark bg-opacity-50 rounded-circle d-flex align-items-center justify-content-center"
+                 style="width:48px;height:48px;">
+              <i class="bi bi-play-fill text-white" style="font-size:1.4rem; margin-left:3px;"></i>
+            </div>
+          </div>
+          <!-- Duration badge -->
+          {% if rec.duration_seconds and rec.duration_seconds > 0 %}
+          <span class="badge bg-dark bg-opacity-75 position-absolute"
+                style="bottom:6px; right:6px; font-size:0.7rem;">
+            {% set m = (rec.duration_seconds // 60) | int %}
+            {% set s = (rec.duration_seconds % 60) | int %}
+            {{ "%02d:%02d"|format(m, s) }}
+          </span>
+          {% endif %}
+          <!-- Trigger badge -->
+          <span class="badge {% if rec.trigger == 'manual' %}bg-info{% else %}bg-danger{% endif %} position-absolute"
+                style="top:6px; left:6px; font-size:0.65rem;">
+            {% if rec.trigger == 'event' %}
+              {{ rec.event_type | replace('_', ' ') | title if rec.event_type else 'Event' }}
+            {% else %}
+              Manual
+            {% endif %}
+          </span>
+        </div>
+
+        <!-- Card body -->
+        <div class="card-body py-2 px-3">
+          <div class="fw-semibold small text-truncate" title="{{ rec.camera.name if rec.camera else '' }}">
+            {{ rec.camera.name if rec.camera else 'Unknown camera' }}
+          </div>
+          <div class="text-secondary" style="font-size:0.72rem;">
+            {{ rec.started_at.strftime('%Y-%m-%d %H:%M:%S') }}
+          </div>
+          {% if rec.file_size_bytes and rec.file_size_bytes > 0 %}
+          <div class="text-secondary" style="font-size:0.68rem;">
+            {{ (rec.file_size_bytes / 1024 / 1024) | round(1) }} MB
+          </div>
+          {% endif %}
+        </div>
+
+        <!-- Actions -->
+        <div class="card-footer py-2 px-3 d-flex gap-1">
+          <a href="{{ url_for('play_recording', recording_id=rec.id) }}"
+             class="btn btn-xs btn-outline-info flex-grow-1">
+            <i class="bi bi-play-fill"></i> Play
+          </a>
+          <a href="{{ url_for('download_recording', recording_id=rec.id) }}"
+             class="btn btn-xs btn-outline-secondary" title="Download">
+            <i class="bi bi-download"></i>
+          </a>
+          <form method="POST" action="{{ url_for('delete_recording', recording_id=rec.id) }}"
+                onsubmit="return confirm('Delete this recording permanently?')">
+            <button class="btn btn-xs btn-outline-danger" title="Delete">
+              <i class="bi bi-trash"></i>
+            </button>
+          </form>
+        </div>
+
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+
+  <!-- Pagination -->
+  <nav class="d-flex justify-content-between align-items-center mt-3">
+    <small class="text-secondary">
+      Showing {{ recordings|length }} of {{ total }} recording(s)
+      (page {{ page }} / {{ total_pages }})
+    </small>
+    <ul class="pagination pagination-sm mb-0">
+      {% if page > 1 %}
+      <li class="page-item">
+        <a class="page-link bg-dark text-light border-secondary"
+           href="{{ url_for('recordings', page=page-1, camera_id=selected_camera, trigger=selected_trigger) }}">
+          &laquo; Prev
+        </a>
+      </li>
+      {% endif %}
+      {% for p in range([1, page-2]|max, [total_pages+1, page+3]|min) %}
+      <li class="page-item {% if p == page %}active{% endif %}">
+        <a class="page-link bg-dark text-light border-secondary"
+           href="{{ url_for('recordings', page=p, camera_id=selected_camera, trigger=selected_trigger) }}">
+          {{ p }}
+        </a>
+      </li>
+      {% endfor %}
+      {% if page < total_pages %}
+      <li class="page-item">
+        <a class="page-link bg-dark text-light border-secondary"
+           href="{{ url_for('recordings', page=page+1, camera_id=selected_camera, trigger=selected_trigger) }}">
+          Next &raquo;
+        </a>
+      </li>
+      {% endif %}
+    </ul>
+  </nav>
+
+{% else %}
+  <div class="text-center text-secondary py-5">
+    <i class="bi bi-film" style="font-size:3.5rem"></i>
+    <div class="mt-2 fs-6">No recordings found.</div>
+    {% if selected_camera or selected_trigger %}
+    <a href="{{ url_for('recordings') }}" class="btn btn-sm btn-outline-secondary mt-3">
+      Clear filters
+    </a>
+    {% else %}
+    <div class="mt-2 small">Start a camera and press Record to create your first clip.</div>
+    {% endif %}
+  </div>
+{% endif %}
+
+{% endblock %}

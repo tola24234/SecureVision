@@ -1,0 +1,625 @@
+{% extends "base.html" %}
+{% block title %}
+  {{ recording.camera.name if recording.camera else 'Camera' }} —
+  {{ recording.started_at.strftime('%Y-%m-%d %H:%M') }} — SecureVision
+{% endblock %}
+{% set page_title = "Play Recording" %}
+{% set breadcrumbs = [
+  ("Dashboard",   url_for("dashboard")),
+  ("Recordings",  url_for("recordings")),
+  (recording.started_at.strftime('%Y-%m-%d %H:%M'), none)
+] %}
+
+{% block head %}
+<style>
+/* ── Custom video player ───────────────────────────────────── */
+.vp-wrap {
+  position: relative;
+  background: #000;
+  border-radius: 8px;
+  overflow: hidden;
+  line-height: 0;          /* removes gap under video */
+  --vp-accent: #dc3545;
+}
+.vp-wrap video {
+  width: 100%;
+  display: block;
+  max-height: 70vh;
+  object-fit: contain;
+  background: #000;
+}
+
+/* ── Error / unavailable overlay ───────────────────────────── */
+#vp-error {
+  display: none;
+  position: absolute;
+  inset: 0;
+  background: #0a0a0c;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: #9ca3af;
+}
+#vp-error i   { font-size: 3rem; opacity: .4; }
+#vp-error p   { font-size: .9rem; margin: 0; }
+
+/* ── Loading spinner ────────────────────────────────────────── */
+#vp-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0,0,0,.55);
+  pointer-events: none;
+}
+#vp-loading .spinner {
+  width: 36px; height: 36px;
+  border: 3px solid rgba(255,255,255,.15);
+  border-top-color: var(--vp-accent);
+  border-radius: 50%;
+  animation: vp-spin .7s linear infinite;
+}
+@keyframes vp-spin { to { transform: rotate(360deg); } }
+
+/* ── Big play/pause overlay ─────────────────────────────────── */
+#vp-big-btn {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+#vp-big-btn i {
+  font-size: 4rem;
+  color: rgba(255,255,255,.85);
+  text-shadow: 0 2px 12px rgba(0,0,0,.8);
+  transition: opacity .15s, transform .15s;
+}
+.vp-wrap:not(.paused) #vp-big-btn i { opacity: 0; pointer-events: none; }
+.vp-wrap.paused #vp-big-btn i       { opacity: 1; }
+#vp-big-btn:hover i { transform: scale(1.08); }
+
+/* ── Controls bar ───────────────────────────────────────────── */
+.vp-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px 10px;
+  background: linear-gradient(transparent, rgba(0,0,0,.85));
+  position: relative;
+  line-height: 1;
+}
+
+/* Progress / seek bar */
+.vp-seek-wrap {
+  position: relative;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+.vp-seek-track {
+  position: absolute;
+  left: 0; right: 0;
+  height: 4px;
+  background: rgba(255,255,255,.18);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.vp-seek-buf {
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  background: rgba(255,255,255,.25);
+  border-radius: 2px;
+}
+.vp-seek-fill {
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  background: var(--vp-accent);
+  border-radius: 2px;
+  transition: width .1s linear;
+}
+.vp-seek-wrap input[type=range] {
+  position: absolute;
+  left: 0; right: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+  height: 16px;
+  margin: 0;
+}
+.vp-seek-wrap:hover .vp-seek-track { height: 6px; }
+
+/* Bottom row */
+.vp-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #fff;
+  font-size: .78rem;
+}
+.vp-btn {
+  background: none;
+  border: none;
+  color: #fff;
+  cursor: pointer;
+  padding: 2px 4px;
+  font-size: 1.1rem;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  opacity: .85;
+  transition: opacity .15s;
+}
+.vp-btn:hover { opacity: 1; }
+
+/* Volume group */
+.vp-vol-wrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.vp-vol-wrap input[type=range] {
+  width: 70px;
+  accent-color: var(--vp-accent);
+  cursor: pointer;
+}
+
+/* Time */
+.vp-time { color: rgba(255,255,255,.75); font-size: .75rem; white-space: nowrap; }
+.vp-spacer { flex: 1; }
+
+/* Keyboard hint */
+.vp-hint {
+  position: absolute;
+  top: -32px; left: 50%;
+  transform: translateX(-50%);
+  background: rgba(0,0,0,.7);
+  color: #fff;
+  font-size: .72rem;
+  padding: 3px 10px;
+  border-radius: 20px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity .3s;
+  white-space: nowrap;
+}
+.vp-hint.show { opacity: 1; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="row g-3">
+
+  <!-- ── Video player ───────────────────────────────────────────── -->
+  <div class="col-lg-8 col-xl-9">
+    <div class="vp-wrap paused" id="vp-wrap">
+
+      <!-- The video element -->
+      <video id="vp"
+             preload="metadata"
+             playsinline>
+        <source src="{{ url_for('serve_recording', recording_id=recording.id) }}"
+                type="video/mp4" />
+      </video>
+
+      <!-- Loading spinner (hidden once ready) -->
+      <div id="vp-loading">
+        <div class="spinner"></div>
+      </div>
+
+      <!-- Error overlay -->
+      <div id="vp-error">
+        <i class="bi bi-exclamation-circle"></i>
+        <p>Recording file is unavailable or cannot be played.</p>
+        <a href="{{ url_for('recordings') }}"
+           class="btn btn-sm btn-outline-secondary" style="line-height:normal">
+          <i class="bi bi-arrow-left me-1"></i>Back to Recordings
+        </a>
+      </div>
+
+      <!-- Big play/pause overlay (click anywhere on video) -->
+      <div id="vp-big-btn">
+        <i class="bi bi-play-circle-fill" id="vp-big-icon"></i>
+      </div>
+
+      <!-- Controls bar -->
+      <div class="vp-controls" id="vp-controls">
+
+        <!-- Keyboard hint bubble -->
+        <div class="vp-hint" id="vp-hint"></div>
+
+        <!-- Seek / progress bar -->
+        <div class="vp-seek-wrap" id="vp-seek-wrap">
+          <div class="vp-seek-track">
+            <div class="vp-seek-buf"  id="vp-buf"  style="width:0%"></div>
+            <div class="vp-seek-fill" id="vp-fill" style="width:0%"></div>
+          </div>
+          <input type="range" id="vp-seek" min="0" max="100" step="0.01" value="0"
+                 aria-label="Seek" />
+        </div>
+
+        <!-- Bottom row -->
+        <div class="vp-row">
+          <!-- Play / Pause -->
+          <button class="vp-btn" id="vp-playbtn" title="Play (Space)">
+            <i class="bi bi-play-fill" id="vp-play-icon"></i>
+          </button>
+
+          <!-- Skip back -->
+          <button class="vp-btn" id="vp-back" title="Rewind 5s (←)">
+            <i class="bi bi-skip-backward-fill"></i>
+          </button>
+
+          <!-- Skip forward -->
+          <button class="vp-btn" id="vp-fwd" title="Forward 5s (→)">
+            <i class="bi bi-skip-forward-fill"></i>
+          </button>
+
+          <!-- Volume -->
+          <div class="vp-vol-wrap">
+            <button class="vp-btn" id="vp-mute" title="Mute (M)">
+              <i class="bi bi-volume-up-fill" id="vp-vol-icon"></i>
+            </button>
+            <input type="range" id="vp-vol" min="0" max="1" step="0.02" value="1"
+                   aria-label="Volume" />
+          </div>
+
+          <!-- Time display -->
+          <span class="vp-time">
+            <span id="vp-cur">0:00</span> / <span id="vp-dur">—</span>
+          </span>
+
+          <div class="vp-spacer"></div>
+
+          <!-- Playback speed -->
+          <select id="vp-speed" title="Playback speed"
+                  style="background:#1a1a1f; color:#fff; border:1px solid #333;
+                         border-radius:4px; padding:1px 4px; font-size:.72rem; cursor:pointer;">
+            <option value="0.5">0.5×</option>
+            <option value="1"   selected>1×</option>
+            <option value="1.5">1.5×</option>
+            <option value="2">2×</option>
+          </select>
+
+          <!-- Fullscreen -->
+          <button class="vp-btn" id="vp-fs" title="Fullscreen (F)">
+            <i class="bi bi-fullscreen" id="vp-fs-icon"></i>
+          </button>
+        </div>
+      </div><!-- /.vp-controls -->
+    </div><!-- /#vp-wrap -->
+  </div>
+
+  <!-- ── Side panel ────────────────────────────────────────────── -->
+  <div class="col-lg-4 col-xl-3">
+
+    <!-- Metadata card -->
+    <div class="sv-card mb-3">
+      <div class="sv-card-header">
+        <span><i class="bi bi-info-circle me-1"></i>Details</span>
+      </div>
+      <div class="sv-card-body small">
+        <dl class="row mb-0" style="row-gap:6px">
+          <dt class="col-5" style="color:#9ca3af">Camera</dt>
+          <dd class="col-7 mb-0" style="color:#e2e8f0">
+            {{ camera.name if camera else '—' }}
+          </dd>
+
+          <dt class="col-5" style="color:#9ca3af">Trigger</dt>
+          <dd class="col-7 mb-0">
+            {% if recording.trigger == 'manual' %}
+              <span class="badge bg-info">Manual</span>
+            {% else %}
+              <span class="badge bg-danger">
+                {{ recording.event_type | replace('_',' ') | title if recording.event_type else 'Event' }}
+              </span>
+            {% endif %}
+          </dd>
+
+          <dt class="col-5" style="color:#9ca3af">Date</dt>
+          <dd class="col-7 mb-0" style="color:#e2e8f0">
+            {{ recording.started_at.strftime('%Y-%m-%d') }}
+          </dd>
+
+          <dt class="col-5" style="color:#9ca3af">Time</dt>
+          <dd class="col-7 mb-0" style="color:#e2e8f0">
+            {{ recording.started_at.strftime('%H:%M:%S') }}
+          </dd>
+
+          <dt class="col-5" style="color:#9ca3af">Duration</dt>
+          <dd class="col-7 mb-0" style="color:#e2e8f0">
+            {% if recording.duration_seconds and recording.duration_seconds > 0 %}
+              {% set m = (recording.duration_seconds // 60) | int %}
+              {% set s = (recording.duration_seconds % 60) | int %}
+              {{ "%d:%02d"|format(m, s) }}
+            {% else %}
+              —
+            {% endif %}
+          </dd>
+
+          <dt class="col-5" style="color:#9ca3af">Size</dt>
+          <dd class="col-7 mb-0" style="color:#e2e8f0">
+            {% if recording.file_size_bytes and recording.file_size_bytes > 0 %}
+              {{ (recording.file_size_bytes / 1048576) | round(2) }} MB
+            {% else %}
+              —
+            {% endif %}
+          </dd>
+
+          <dt class="col-5" style="color:#9ca3af">File</dt>
+          <dd class="col-7 mb-0" style="color:#9ca3af; font-size:.68rem; word-break:break-all">
+            {{ recording.filename }}
+          </dd>
+        </dl>
+      </div>
+    </div>
+
+    <!-- Actions -->
+    <div class="d-grid gap-2">
+      <a href="{{ url_for('download_recording', recording_id=recording.id) }}"
+         class="btn btn-outline-info btn-sm">
+        <i class="bi bi-download me-1"></i>Download MP4
+      </a>
+      <a href="{{ url_for('recordings') }}"
+         class="btn btn-outline-secondary btn-sm">
+        <i class="bi bi-arrow-left me-1"></i>All Recordings
+      </a>
+      <form method="POST"
+            action="{{ url_for('delete_recording', recording_id=recording.id) }}"
+            onsubmit="return confirm('Delete this recording permanently?')">
+        <button class="btn btn-outline-danger btn-sm w-100">
+          <i class="bi bi-trash me-1"></i>Delete Recording
+        </button>
+      </form>
+    </div>
+
+    <!-- Keyboard shortcuts reference -->
+    <div class="sv-card mt-3">
+      <div class="sv-card-header" style="font-size:.78rem">
+        <span><i class="bi bi-keyboard me-1"></i>Keyboard Shortcuts</span>
+      </div>
+      <div class="sv-card-body" style="font-size:.74rem; color:#9ca3af; line-height:1.9">
+        <div class="d-flex justify-content-between"><kbd>Space</kbd><span>Play / Pause</span></div>
+        <div class="d-flex justify-content-between"><kbd>←</kbd><span>Rewind 5 s</span></div>
+        <div class="d-flex justify-content-between"><kbd>→</kbd><span>Forward 5 s</span></div>
+        <div class="d-flex justify-content-between"><kbd>M</kbd><span>Mute / Unmute</span></div>
+        <div class="d-flex justify-content-between"><kbd>F</kbd><span>Fullscreen</span></div>
+        <div class="d-flex justify-content-between"><kbd>↑ / ↓</kbd><span>Volume ±10%</span></div>
+      </div>
+    </div>
+
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  'use strict';
+
+  /* ── Elements ─────────────────────────────────────────────── */
+  const vid      = document.getElementById('vp');
+  const wrap     = document.getElementById('vp-wrap');
+  const loading  = document.getElementById('vp-loading');
+  const errPanel = document.getElementById('vp-error');
+  const bigBtn   = document.getElementById('vp-big-btn');
+  const bigIcon  = document.getElementById('vp-big-icon');
+  const playBtn  = document.getElementById('vp-playbtn');
+  const playIcon = document.getElementById('vp-play-icon');
+  const backBtn  = document.getElementById('vp-back');
+  const fwdBtn   = document.getElementById('vp-fwd');
+  const muteBtn  = document.getElementById('vp-mute');
+  const volIcon  = document.getElementById('vp-vol-icon');
+  const volSlider= document.getElementById('vp-vol');
+  const seekBar  = document.getElementById('vp-seek');
+  const fillBar  = document.getElementById('vp-fill');
+  const bufBar   = document.getElementById('vp-buf');
+  const curLabel = document.getElementById('vp-cur');
+  const durLabel = document.getElementById('vp-dur');
+  const fsBtn    = document.getElementById('vp-fs');
+  const fsIcon   = document.getElementById('vp-fs-icon');
+  const speedSel = document.getElementById('vp-speed');
+  const hintEl   = document.getElementById('vp-hint');
+
+  if (!vid) return;
+
+  /* ── Utility ───────────────────────────────────────────────── */
+  function fmt(secs) {
+    if (!isFinite(secs)) return '—';
+    const m = Math.floor(secs / 60);
+    const s = Math.floor(secs % 60);
+    return `${m}:${String(s).padStart(2,'0')}`;
+  }
+
+  let hintTimer = null;
+  function hint(msg) {
+    hintEl.textContent = msg;
+    hintEl.classList.add('show');
+    clearTimeout(hintTimer);
+    hintTimer = setTimeout(() => hintEl.classList.remove('show'), 1200);
+  }
+
+  /* ── Loading / error ───────────────────────────────────────── */
+  vid.addEventListener('waiting',  () => { loading.style.display = 'flex'; });
+  vid.addEventListener('playing',  () => { loading.style.display = 'none'; });
+  vid.addEventListener('canplay',  () => { loading.style.display = 'none'; });
+  vid.addEventListener('error',    () => {
+    loading.style.display = 'none';
+    errPanel.style.display = 'flex';
+    wrap.style.minHeight = '260px';
+  });
+  // Hide spinner once metadata arrives
+  vid.addEventListener('loadedmetadata', () => {
+    loading.style.display = 'none';
+    durLabel.textContent = fmt(vid.duration);
+    seekBar.max = vid.duration || 100;
+  });
+
+  /* ── Play / pause ───────────────────────────────────────────── */
+  function syncPlayUI(playing) {
+    playIcon.className = playing ? 'bi bi-pause-fill' : 'bi bi-play-fill';
+    bigIcon.className  = playing ? 'bi bi-pause-circle-fill' : 'bi bi-play-circle-fill';
+    wrap.classList.toggle('paused', !playing);
+  }
+
+  function togglePlay() {
+    if (vid.paused || vid.ended) { vid.play(); } else { vid.pause(); }
+  }
+
+  vid.addEventListener('play',  () => syncPlayUI(true));
+  vid.addEventListener('pause', () => syncPlayUI(false));
+  vid.addEventListener('ended', () => syncPlayUI(false));
+
+  playBtn.addEventListener('click', togglePlay);
+  bigBtn.addEventListener('click',  togglePlay);
+
+  /* ── Progress / seek ────────────────────────────────────────── */
+  let seeking = false;
+  vid.addEventListener('timeupdate', () => {
+    if (seeking) return;
+    const pct = vid.duration ? (vid.currentTime / vid.duration) * 100 : 0;
+    fillBar.style.width = pct + '%';
+    seekBar.value       = vid.currentTime;
+    curLabel.textContent = fmt(vid.currentTime);
+  });
+
+  // Buffered ranges
+  vid.addEventListener('progress', () => {
+    if (!vid.duration) return;
+    let buffered = 0;
+    for (let i = 0; i < vid.buffered.length; i++) {
+      buffered = Math.max(buffered, vid.buffered.end(i));
+    }
+    bufBar.style.width = ((buffered / vid.duration) * 100) + '%';
+  });
+
+  seekBar.addEventListener('mousedown', () => { seeking = true; });
+  seekBar.addEventListener('input', () => {
+    const pct = (seekBar.value / (vid.duration || 1)) * 100;
+    fillBar.style.width = pct + '%';
+    curLabel.textContent = fmt(Number(seekBar.value));
+  });
+  seekBar.addEventListener('change', () => {
+    vid.currentTime = Number(seekBar.value);
+    seeking = false;
+  });
+  seekBar.addEventListener('mouseup',   () => { seeking = false; });
+  seekBar.addEventListener('touchend',  () => { vid.currentTime = Number(seekBar.value); seeking = false; });
+
+  /* ── Volume ─────────────────────────────────────────────────── */
+  function updateVolIcon() {
+    if (vid.muted || vid.volume === 0) {
+      volIcon.className = 'bi bi-volume-mute-fill';
+    } else if (vid.volume < 0.5) {
+      volIcon.className = 'bi bi-volume-down-fill';
+    } else {
+      volIcon.className = 'bi bi-volume-up-fill';
+    }
+  }
+
+  muteBtn.addEventListener('click', () => {
+    vid.muted = !vid.muted;
+    updateVolIcon();
+    hint(vid.muted ? '🔇 Muted' : '🔊 Unmuted');
+  });
+
+  volSlider.addEventListener('input', () => {
+    vid.volume = Number(volSlider.value);
+    vid.muted  = vid.volume === 0;
+    updateVolIcon();
+  });
+
+  /* ── Skip buttons ───────────────────────────────────────────── */
+  backBtn.addEventListener('click', () => {
+    vid.currentTime = Math.max(0, vid.currentTime - 5);
+    hint('⏪ −5s');
+  });
+  fwdBtn.addEventListener('click', () => {
+    vid.currentTime = Math.min(vid.duration || 0, vid.currentTime + 5);
+    hint('⏩ +5s');
+  });
+
+  /* ── Playback speed ─────────────────────────────────────────── */
+  speedSel.addEventListener('change', () => {
+    vid.playbackRate = Number(speedSel.value);
+    hint(`${speedSel.value}× speed`);
+  });
+
+  /* ── Fullscreen ─────────────────────────────────────────────── */
+  function enterFs() {
+    const el = wrap;
+    if (el.requestFullscreen)       el.requestFullscreen();
+    else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+  }
+  function exitFs() {
+    if (document.exitFullscreen)       document.exitFullscreen();
+    else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+  }
+  fsBtn.addEventListener('click', () => {
+    if (document.fullscreenElement) exitFs(); else enterFs();
+  });
+  document.addEventListener('fullscreenchange', () => {
+    const inFs = !!document.fullscreenElement;
+    fsIcon.className = inFs ? 'bi bi-fullscreen-exit' : 'bi bi-fullscreen';
+  });
+
+  /* ── Keyboard shortcuts ─────────────────────────────────────── */
+  document.addEventListener('keydown', e => {
+    if (['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName)) return;
+    switch (e.code) {
+      case 'Space':
+        e.preventDefault();
+        togglePlay();
+        hint(vid.paused ? '⏸ Paused' : '▶ Playing');
+        break;
+      case 'ArrowLeft':
+        vid.currentTime = Math.max(0, vid.currentTime - 5);
+        hint('⏪ −5s');
+        break;
+      case 'ArrowRight':
+        vid.currentTime = Math.min(vid.duration || 0, vid.currentTime + 5);
+        hint('⏩ +5s');
+        break;
+      case 'ArrowUp':
+        e.preventDefault();
+        vid.volume = Math.min(1, vid.volume + 0.1);
+        volSlider.value = vid.volume;
+        updateVolIcon();
+        hint(`🔊 ${Math.round(vid.volume * 100)}%`);
+        break;
+      case 'ArrowDown':
+        e.preventDefault();
+        vid.volume = Math.max(0, vid.volume - 0.1);
+        volSlider.value = vid.volume;
+        updateVolIcon();
+        hint(`🔊 ${Math.round(vid.volume * 100)}%`);
+        break;
+      case 'KeyM':
+        vid.muted = !vid.muted;
+        updateVolIcon();
+        hint(vid.muted ? '🔇 Muted' : '🔊 Unmuted');
+        break;
+      case 'KeyF':
+        if (document.fullscreenElement) exitFs(); else enterFs();
+        break;
+    }
+  });
+
+  /* ── Auto-hide controls in fullscreen ───────────────────────── */
+  let hideTimer;
+  wrap.addEventListener('mousemove', () => {
+    if (!document.fullscreenElement) return;
+    document.getElementById('vp-controls').style.opacity = '1';
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => {
+      document.getElementById('vp-controls').style.opacity = '0';
+    }, 2500);
+  });
+
+})();
+</script>
+{% endblock %}

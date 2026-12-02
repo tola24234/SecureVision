@@ -1,0 +1,205 @@
+{% extends "base.html" %}
+{% block title %}Reports & Analytics — SecureVision{% endblock %}
+
+{% block head %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <h4><i class="bi bi-bar-chart-line-fill text-info me-2"></i>Reports &amp; Analytics</h4>
+  <a href="{{ url_for('events') }}" class="btn btn-sm btn-outline-secondary">
+    <i class="bi bi-table me-1"></i>Raw Events
+  </a>
+</div>
+
+<!-- Summary row -->
+<div class="row g-3 mb-4">
+  <div class="col-6 col-lg-3">
+    <div class="sv-stat-card">
+      <div class="sv-stat-icon" style="background:rgba(99,102,241,0.15); color:#818cf8;">
+        <i class="bi bi-calendar-event"></i>
+      </div>
+      <div>
+        <div class="sv-stat-val">{{ total_events }}</div>
+        <div class="sv-stat-label">Total Events</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-lg-3">
+    <div class="sv-stat-card">
+      <div class="sv-stat-icon" style="background:rgba(220,53,69,0.15); color:#dc3545;">
+        <i class="bi bi-pentagon-fill"></i>
+      </div>
+      <div>
+        <div class="sv-stat-val">{{ zone_events }}</div>
+        <div class="sv-stat-label">Zone Entries</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-lg-3">
+    <div class="sv-stat-card">
+      <div class="sv-stat-icon" style="background:rgba(234,179,8,0.15); color:#eab308;">
+        <i class="bi bi-activity"></i>
+      </div>
+      <div>
+        <div class="sv-stat-val">{{ motion_events }}</div>
+        <div class="sv-stat-label">Motion Events</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-lg-3">
+    <div class="sv-stat-card">
+      <div class="sv-stat-icon" style="background:rgba(20,184,166,0.15); color:#2dd4bf;">
+        <i class="bi bi-film"></i>
+      </div>
+      <div>
+        <div class="sv-stat-val">{{ total_recs }}</div>
+        <div class="sv-stat-label">Recordings</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="row g-3">
+  <!-- 7-day bar chart -->
+  <div class="col-lg-8">
+    <div class="sv-card">
+      <div class="sv-card-header">
+        <span><i class="bi bi-bar-chart me-2"></i>Events — Last 7 Days</span>
+      </div>
+      <div class="sv-card-body">
+        <canvas id="eventsChart" style="max-height:280px"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <!-- Event type breakdown -->
+  <div class="col-lg-4">
+    <div class="sv-card">
+      <div class="sv-card-header">
+        <span><i class="bi bi-pie-chart me-2"></i>Event Types</span>
+      </div>
+      <div class="sv-card-body">
+        <canvas id="typeChart" style="max-height:220px"></canvas>
+        <div class="mt-3 small">
+          {% if total_events > 0 %}
+          <div class="d-flex justify-content-between mb-1">
+            <span class="text-secondary"><i class="bi bi-circle-fill text-danger me-1" style="font-size:.5rem"></i>Zone Entry</span>
+            <span>{{ zone_events }} ({{ ((zone_events / total_events) * 100) | int }}%)</span>
+          </div>
+          <div class="d-flex justify-content-between mb-1">
+            <span class="text-secondary"><i class="bi bi-circle-fill text-warning me-1" style="font-size:.5rem"></i>Motion</span>
+            <span>{{ motion_events }} ({{ ((motion_events / total_events) * 100) | int }}%)</span>
+          </div>
+          <div class="d-flex justify-content-between">
+            <span class="text-secondary"><i class="bi bi-circle-fill text-secondary me-1" style="font-size:.5rem"></i>Disconnect</span>
+            <span>{{ disc_events }} ({{ ((disc_events / total_events) * 100) | int }}%)</span>
+          </div>
+          {% else %}
+          <div class="text-secondary text-center">No events recorded yet.</div>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Camera summary table -->
+  <div class="col-12">
+    <div class="sv-card">
+      <div class="sv-card-header">
+        <span><i class="bi bi-camera2 me-2"></i>Camera Summary</span>
+      </div>
+      <div class="sv-card-body p-0">
+        {% if cameras %}
+        <table class="table table-dark table-hover small mb-0" style="border-color:#1e1e24">
+          <thead style="background:#0d0d0f">
+            <tr class="text-secondary" style="font-size:0.72rem; text-transform:uppercase; letter-spacing:.05em">
+              <th class="ps-3">Camera</th>
+              <th>Location</th>
+              <th>Source</th>
+              <th class="pe-3">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for cam in cameras %}
+            <tr>
+              <td class="ps-3 fw-semibold">{{ cam.name }}</td>
+              <td class="text-secondary">{{ cam.location_label or '—' }}</td>
+              <td><code style="font-size:.75rem">{{ cam.source }}</code></td>
+              <td class="pe-3">
+                <a href="{{ url_for('zones', camera_id=cam.id) }}" class="btn btn-xs btn-outline-warning">
+                  <i class="bi bi-pentagon me-1"></i>Zones
+                </a>
+                <a href="{{ url_for('events') }}?camera_id={{ cam.id }}" class="btn btn-xs btn-outline-secondary">
+                  <i class="bi bi-clock-history me-1"></i>Events
+                </a>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        {% else %}
+        <div class="text-secondary text-center py-4">No cameras configured.</div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const dayLabels = {{ day_labels | tojson }};
+const dayCounts = {{ day_counts | tojson }};
+
+// 7-day bar chart
+const ctx1 = document.getElementById('eventsChart');
+if (ctx1) {
+  new Chart(ctx1, {
+    type: 'bar',
+    data: {
+      labels: dayLabels,
+      datasets: [{
+        label: 'Events',
+        data: dayCounts,
+        backgroundColor: 'rgba(220,53,69,0.6)',
+        borderColor: '#dc3545',
+        borderWidth: 1,
+        borderRadius: 4,
+      }]
+    },
+    options: {
+      responsive: true,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { ticks: { color: '#9ca3af' }, grid: { color: 'rgba(255,255,255,0.05)' } },
+        y: { ticks: { color: '#9ca3af', stepSize: 1 }, grid: { color: 'rgba(255,255,255,0.05)' }, beginAtZero: true }
+      }
+    }
+  });
+}
+
+// Doughnut type chart
+const ctx2 = document.getElementById('typeChart');
+const total = {{ total_events }};
+if (ctx2 && total > 0) {
+  new Chart(ctx2, {
+    type: 'doughnut',
+    data: {
+      labels: ['Zone Entry', 'Motion', 'Disconnect'],
+      datasets: [{
+        data: [{{ zone_events }}, {{ motion_events }}, {{ disc_events }}],
+        backgroundColor: ['#dc3545', '#eab308', '#6b7280'],
+        borderWidth: 0,
+      }]
+    },
+    options: {
+      responsive: true,
+      cutout: '65%',
+      plugins: { legend: { display: false } }
+    }
+  });
+}
+</script>
+{% endblock %}

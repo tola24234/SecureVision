@@ -1,0 +1,895 @@
+{% extends "base.html" %}
+{% block title %}Database Management — SecureVision{% endblock %}
+{% set page_title = "Database Management" %}
+{% set breadcrumbs = [("Dashboard", url_for("dashboard")), ("Database Management", none)] %}
+
+{% block head %}
+<style>
+/* ── DB page local overrides ─────────────────────────────────── */
+.db-tab-nav { display:flex; gap:4px; flex-wrap:wrap; margin-bottom:20px; }
+.db-tab {
+  padding:7px 16px; border-radius:999px; font-size:.8rem; font-weight:500;
+  color:#94a3b8; background:rgba(255,255,255,.04); border:1px solid rgba(255,255,255,.08);
+  text-decoration:none; transition:all .15s; cursor:pointer;
+}
+.db-tab:hover { background:rgba(255,255,255,.08); color:#f1f5f9; }
+.db-tab.active { background:rgba(220,53,69,.18); border-color:rgba(220,53,69,.4); color:#ff6b6b; }
+
+.stat-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); gap:14px; }
+.stat-block {
+  background:#111115; border:1px solid rgba(255,255,255,.08); border-radius:12px;
+  padding:16px 18px; transition:border-color .18s, transform .18s;
+}
+.stat-block:hover { border-color:rgba(255,255,255,.14); transform:translateY(-1px); }
+.stat-block .val { font-size:1.6rem; font-weight:800; line-height:1; color:#f1f5f9; }
+.stat-block .lbl { font-size:.7rem; color:#64748b; text-transform:uppercase; letter-spacing:.06em; margin-top:3px; }
+.stat-block .ico { font-size:1.3rem; margin-bottom:8px; }
+
+.health-badge {
+  display:inline-flex; align-items:center; gap:6px;
+  padding:4px 12px; border-radius:999px; font-size:.78rem; font-weight:600;
+}
+.health-ok   { background:rgba(34,197,94,.12); border:1px solid rgba(34,197,94,.25); color:#22c55e; }
+.health-warn { background:rgba(234,179,8,.12);  border:1px solid rgba(234,179,8,.25);  color:#eab308; }
+
+.db-search-wrap { position:relative; }
+.db-search-wrap i { position:absolute; left:10px; top:50%; transform:translateY(-50%); color:#64748b; pointer-events:none; }
+.db-search-wrap input { padding-left:32px !important; }
+
+.action-btn {
+  display:inline-flex; align-items:center; gap:4px;
+  padding:3px 10px; border-radius:6px; font-size:.75rem; font-weight:500;
+  border:1px solid; cursor:pointer; transition:all .14s; background:none; text-decoration:none;
+}
+.action-btn:hover { transform:translateY(-1px); }
+.ab-info    { color:#2dd4bf; border-color:rgba(45,212,191,.35); }
+.ab-info:hover    { background:rgba(45,212,191,.1); }
+.ab-warn    { color:#f97316; border-color:rgba(249,115,22,.35); }
+.ab-warn:hover    { background:rgba(249,115,22,.1); }
+.ab-danger  { color:#fca5a5; border-color:rgba(220,53,69,.35); }
+.ab-danger:hover  { background:rgba(220,53,69,.1); }
+.ab-success { color:#86efac; border-color:rgba(34,197,94,.35); }
+.ab-success:hover { background:rgba(34,197,94,.1); }
+.ab-secondary { color:#94a3b8; border-color:rgba(148,163,184,.3); }
+.ab-secondary:hover { background:rgba(148,163,184,.08); }
+
+/* confirm overlay */
+.confirm-overlay {
+  position:fixed; inset:0; background:rgba(0,0,0,.7); z-index:3000;
+  display:flex; align-items:center; justify-content:center;
+}
+.confirm-box {
+  background:#111115; border:1px solid rgba(255,255,255,.12); border-radius:16px;
+  padding:28px 32px; min-width:320px; max-width:480px; text-align:center; box-shadow:0 16px 48px rgba(0,0,0,.7);
+}
+.confirm-box h6 { color:#f1f5f9; font-size:1rem; font-weight:700; margin-bottom:8px; }
+.confirm-box p  { color:#94a3b8; font-size:.85rem; margin-bottom:20px; }
+</style>
+{% endblock %}
+
+{% block content %}
+
+<!-- ── Page header ───────────────────────────────────────────────── -->
+<div class="page-header">
+  <h4>
+    <i class="bi bi-database-fill-gear" style="color:#818cf8"></i>
+    Database Management
+  </h4>
+  <div class="d-flex gap-2">
+    <span class="health-badge {% if overview.health_ok %}health-ok{% else %}health-warn{% endif %}">
+      <i class="bi bi-{% if overview.health_ok %}check-circle-fill{% else %}exclamation-triangle-fill{% endif %}"></i>
+      {{ overview.health }}
+    </span>
+    <span class="health-badge" style="background:rgba(99,102,241,.12); border:1px solid rgba(99,102,241,.25); color:#a5b4fc">
+      <i class="bi bi-hdd-fill me-1"></i>{{ overview.db_size_kb }} KB
+    </span>
+  </div>
+</div>
+
+<!-- ── Tab navigation ────────────────────────────────────────────── -->
+<div class="db-tab-nav">
+  <a href="{{ url_for('db_management', tab='overview') }}"
+     class="db-tab {% if tab == 'overview' %}active{% endif %}">
+    <i class="bi bi-grid-3x3-gap me-1"></i>Overview
+  </a>
+  <a href="{{ url_for('db_management', tab='users') }}"
+     class="db-tab {% if tab == 'users' %}active{% endif %}">
+    <i class="bi bi-people me-1"></i>Users
+    <span class="ms-1" style="font-size:.68rem; color:#64748b">{{ overview.table_counts.users }}</span>
+  </a>
+  <a href="{{ url_for('db_management', tab='cameras') }}"
+     class="db-tab {% if tab == 'cameras' %}active{% endif %}">
+    <i class="bi bi-camera2 me-1"></i>Cameras
+    <span class="ms-1" style="font-size:.68rem; color:#64748b">{{ overview.table_counts.cameras }}</span>
+  </a>
+  <a href="{{ url_for('db_management', tab='events') }}"
+     class="db-tab {% if tab == 'events' %}active{% endif %}">
+    <i class="bi bi-bell me-1"></i>Events
+    <span class="ms-1" style="font-size:.68rem; color:#64748b">{{ overview.table_counts.events }}</span>
+  </a>
+  <a href="{{ url_for('db_management', tab='recordings') }}"
+     class="db-tab {% if tab == 'recordings' %}active{% endif %}">
+    <i class="bi bi-film me-1"></i>Recordings
+    <span class="ms-1" style="font-size:.68rem; color:#64748b">{{ overview.table_counts.recordings }}</span>
+  </a>
+  <a href="{{ url_for('db_management', tab='zones') }}"
+     class="db-tab {% if tab == 'zones' %}active{% endif %}">
+    <i class="bi bi-pentagon me-1"></i>Zones
+    <span class="ms-1" style="font-size:.68rem; color:#64748b">{{ overview.table_counts.zones }}</span>
+  </a>
+  <a href="{{ url_for('db_management', tab='backups') }}"
+     class="db-tab {% if tab == 'backups' %}active{% endif %}">
+    <i class="bi bi-cloud-arrow-down me-1"></i>Backups
+    <span class="ms-1" style="font-size:.68rem; color:#64748b">{{ overview.backup_count }}</span>
+  </a>
+</div>
+
+<!-- ══════════════════════════════════════════════════════════════
+     TAB: OVERVIEW
+══════════════════════════════════════════════════════════════ -->
+{% if tab == 'overview' %}
+
+<div class="stat-grid mb-4">
+  <div class="stat-block">
+    <div class="ico" style="color:{% if overview.connected %}#22c55e{% else %}#ef4444{% endif %}">
+      <i class="bi bi-database{% if overview.connected %}-fill-check{% else %}{% endif %}"></i>
+    </div>
+    <div class="val" style="color:{% if overview.connected %}#22c55e{% else %}#ef4444{% endif %}; font-size:1rem; margin-top:2px">
+      {% if overview.connected %}Connected{% else %}Disconnected{% endif %}
+    </div>
+    <div class="lbl">Connection</div>
+  </div>
+  <div class="stat-block">
+    <div class="ico" style="color:#818cf8"><i class="bi bi-hdd-fill"></i></div>
+    <div class="val">{{ overview.db_size_kb }}</div>
+    <div class="lbl">KB on disk</div>
+  </div>
+  <div class="stat-block">
+    <div class="ico" style="color:#38bdf8"><i class="bi bi-table"></i></div>
+    <div class="val">6</div>
+    <div class="lbl">Tables</div>
+  </div>
+  <div class="stat-block">
+    <div class="ico" style="color:#f472b6"><i class="bi bi-collection-fill"></i></div>
+    <div class="val">{{ overview.total_records }}</div>
+    <div class="lbl">Total records</div>
+  </div>
+  <div class="stat-block">
+    <div class="ico" style="color:#fbbf24"><i class="bi bi-people-fill"></i></div>
+    <div class="val">{{ overview.table_counts.users }}</div>
+    <div class="lbl">Users</div>
+  </div>
+  <div class="stat-block">
+    <div class="ico" style="color:#dc3545"><i class="bi bi-camera2"></i></div>
+    <div class="val">{{ overview.table_counts.cameras }}</div>
+    <div class="lbl">Cameras</div>
+  </div>
+  <div class="stat-block">
+    <div class="ico" style="color:#f97316"><i class="bi bi-bell-fill"></i></div>
+    <div class="val">{{ overview.table_counts.events }}</div>
+    <div class="lbl">Events</div>
+  </div>
+  <div class="stat-block">
+    <div class="ico" style="color:#2dd4bf"><i class="bi bi-film"></i></div>
+    <div class="val">{{ overview.table_counts.recordings }}</div>
+    <div class="lbl">Recordings</div>
+  </div>
+  <div class="stat-block">
+    <div class="ico" style="color:#a78bfa"><i class="bi bi-pentagon-fill"></i></div>
+    <div class="val">{{ overview.table_counts.zones }}</div>
+    <div class="lbl">Zones</div>
+  </div>
+  <div class="stat-block">
+    <div class="ico" style="color:#34d399"><i class="bi bi-cloud-arrow-down-fill"></i></div>
+    <div class="val">{{ overview.backup_count }}</div>
+    <div class="lbl">Backups</div>
+  </div>
+</div>
+
+<div class="row g-3">
+  <div class="col-lg-6">
+    <div class="sv-card">
+      <div class="sv-card-header">
+        <span><i class="bi bi-info-circle me-2"></i>Database Information</span>
+      </div>
+      <div class="sv-card-body">
+        <dl class="row small mb-0" style="row-gap:10px">
+          <dt class="col-5" style="color:#64748b">Engine</dt>
+          <dd class="col-7 mb-0">SQLite 3</dd>
+          <dt class="col-5" style="color:#64748b">ORM</dt>
+          <dd class="col-7 mb-0">SQLAlchemy + Flask-SQLAlchemy</dd>
+          <dt class="col-5" style="color:#64748b">File</dt>
+          <dd class="col-7 mb-0" style="word-break:break-all; font-size:.72rem; color:#94a3b8">instance/security_monitoring.db</dd>
+          <dt class="col-5" style="color:#64748b">Size</dt>
+          <dd class="col-7 mb-0">{{ overview.db_size_kb }} KB</dd>
+          <dt class="col-5" style="color:#64748b">Health</dt>
+          <dd class="col-7 mb-0">
+            <span class="health-badge {% if overview.health_ok %}health-ok{% else %}health-warn{% endif %}" style="font-size:.7rem; padding:2px 8px">
+              {{ overview.health }}
+            </span>
+          </dd>
+          <dt class="col-5" style="color:#64748b">Last backup</dt>
+          <dd class="col-7 mb-0">{{ overview.latest_backup }}</dd>
+        </dl>
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-6">
+    <div class="sv-card">
+      <div class="sv-card-header">
+        <span><i class="bi bi-pie-chart me-2"></i>Table Record Counts</span>
+      </div>
+      <div class="sv-card-body" style="padding:0">
+        {% set rows = [
+          ('Users',      overview.table_counts.users,      '#fbbf24', 'people-fill'),
+          ('Cameras',    overview.table_counts.cameras,    '#dc3545',  'camera2'),
+          ('Events',     overview.table_counts.events,     '#f97316', 'bell-fill'),
+          ('Recordings', overview.table_counts.recordings, '#2dd4bf', 'film'),
+          ('Zones',      overview.table_counts.zones,      '#a78bfa', 'pentagon-fill'),
+          ('Settings',   overview.table_counts.settings,   '#94a3b8', 'gear-fill'),
+        ] %}
+        {% set total = overview.total_records %}
+        {% for name, count, color, icon in rows %}
+        <div style="padding:10px 20px; border-bottom:1px solid rgba(255,255,255,.05); display:flex; align-items:center; gap:12px;">
+          <i class="bi bi-{{ icon }}" style="color:{{ color }}; width:16px; text-align:center"></i>
+          <span style="flex:1; font-size:.84rem">{{ name }}</span>
+          <div style="flex:2; height:6px; background:rgba(255,255,255,.06); border-radius:3px; overflow:hidden">
+            <div style="height:100%; width:{% if total %}{{ [(count / total * 100)|int, 100]|min }}{% else %}0{% endif %}%; background:{{ color }}; border-radius:3px; transition:width .4s"></div>
+          </div>
+          <span style="font-size:.8rem; color:#94a3b8; min-width:36px; text-align:right">{{ count }}</span>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════════════════════
+     TAB: USERS
+══════════════════════════════════════════════════════════════ -->
+{% elif tab == 'users' %}
+
+<div class="sv-card">
+  <div class="sv-card-header">
+    <span><i class="bi bi-people me-2"></i>Registered Users</span>
+    <span class="badge bg-secondary">{{ table_data.users | length }}</span>
+  </div>
+  <div style="padding:14px 20px; border-bottom:1px solid rgba(255,255,255,.06)">
+    <form method="GET" action="{{ url_for('db_management', tab='users') }}" class="d-flex gap-2">
+      <input type="hidden" name="tab" value="users" />
+      <div class="db-search-wrap flex-grow-1">
+        <i class="bi bi-search" style="font-size:.8rem"></i>
+        <input type="text" name="q" value="{{ q }}" placeholder="Search by username…"
+               class="form-control form-control-sm" style="background:#18181c; border-color:rgba(255,255,255,.1); color:#e2e8f0" />
+      </div>
+      <button type="submit" class="btn btn-sm btn-outline-secondary">Search</button>
+      {% if q %}<a href="{{ url_for('db_management', tab='users') }}" class="btn btn-sm btn-outline-secondary"><i class="bi bi-x-lg"></i></a>{% endif %}
+    </form>
+  </div>
+  <div class="table-responsive">
+    <table class="table mb-0">
+      <thead>
+        <tr><th>ID</th><th>Username</th><th>Role</th><th>Status</th><th>Created</th><th>Actions</th></tr>
+      </thead>
+      <tbody>
+        {% for u in table_data.users %}
+        <tr>
+          <td style="color:#64748b; font-size:.78rem">{{ u.id }}</td>
+          <td class="fw-semibold">{{ u.username }}</td>
+          <td>
+            <span class="badge {% if u.role == 'admin' %}bg-danger{% else %}bg-secondary{% endif %}">
+              {{ u.role }}
+            </span>
+          </td>
+          <td>
+            <span class="badge {% if u.is_active %}bg-success{% else %}bg-secondary{% endif %}">
+              {{ 'Active' if u.is_active else 'Inactive' }}
+            </span>
+          </td>
+          <td style="color:#64748b; font-size:.78rem">{{ u.created_at.strftime('%Y-%m-%d') }}</td>
+          <td>
+            <div class="d-flex gap-1 flex-wrap">
+              <!-- Edit -->
+              <button class="action-btn ab-info"
+                      onclick="openEditUser({{ u.id }}, '{{ u.username|e }}', '{{ u.role }}')">
+                <i class="bi bi-pencil"></i> Edit
+              </button>
+              <!-- Toggle active -->
+              {% if u.id != session.user_id %}
+              <button class="action-btn {% if u.is_active %}ab-warn{% else %}ab-success{% endif %}"
+                      onclick="toggleUser({{ u.id }}, this)">
+                <i class="bi bi-{% if u.is_active %}person-dash{% else %}person-check{% endif %}"></i>
+                {{ 'Deactivate' if u.is_active else 'Activate' }}
+              </button>
+              <button class="action-btn ab-danger"
+                      onclick="confirmDelete('user', {{ u.id }}, '{{ u.username|e }}')">
+                <i class="bi bi-trash"></i> Delete
+              </button>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="text-center" style="color:#64748b; padding:32px">No users found.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Edit user modal -->
+<div class="modal fade" id="editUserModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <form method="POST" id="edit-user-form" action="">
+        <div class="modal-header"><h6 class="modal-title"><i class="bi bi-pencil me-2"></i>Edit User</h6>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button></div>
+        <div class="modal-body">
+          <div class="mb-3">
+            <label class="form-label small" style="color:#94a3b8">Username</label>
+            <input type="text" name="username" id="edit-user-username"
+                   class="form-control" minlength="3" maxlength="64" required />
+          </div>
+          <div class="mb-3">
+            <label class="form-label small" style="color:#94a3b8">Role</label>
+            <select name="role" id="edit-user-role" class="form-select">
+              <option value="operator">Operator</option>
+              <option value="admin">Administrator</option>
+            </select>
+          </div>
+          <div class="alert alert-warning" style="font-size:.78rem; padding:8px 12px">
+            <i class="bi bi-lock me-1"></i>Passwords cannot be changed here. Use the Profile page.
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="submit" class="btn btn-sm btn-outline-info">Save Changes</button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════════════════════
+     TAB: CAMERAS
+══════════════════════════════════════════════════════════════ -->
+{% elif tab == 'cameras' %}
+
+<div class="sv-card">
+  <div class="sv-card-header">
+    <span><i class="bi bi-camera2 me-2"></i>All Cameras</span>
+    <span class="badge bg-secondary">{{ table_data.cameras | length }}</span>
+  </div>
+  <div style="padding:14px 20px; border-bottom:1px solid rgba(255,255,255,.06)">
+    <form method="GET" action="{{ url_for('db_management', tab='cameras') }}" class="d-flex gap-2">
+      <input type="hidden" name="tab" value="cameras" />
+      <div class="db-search-wrap flex-grow-1">
+        <i class="bi bi-search" style="font-size:.8rem"></i>
+        <input type="text" name="q" value="{{ q }}" placeholder="Search by name or location…"
+               class="form-control form-control-sm" style="background:#18181c; border-color:rgba(255,255,255,.1); color:#e2e8f0" />
+      </div>
+      <button type="submit" class="btn btn-sm btn-outline-secondary">Search</button>
+      {% if q %}<a href="{{ url_for('db_management', tab='cameras') }}" class="btn btn-sm btn-outline-secondary"><i class="bi bi-x-lg"></i></a>{% endif %}
+    </form>
+  </div>
+  <div class="table-responsive">
+    <table class="table mb-0">
+      <thead>
+        <tr><th>ID</th><th>Name</th><th>Source</th><th>Location</th><th>Status</th><th>DB status</th><th>Actions</th></tr>
+      </thead>
+      <tbody>
+        {% for cam in table_data.cameras %}
+        {% set svc_st = table_data.service_status.get(cam.id, 'stopped') %}
+        <tr>
+          <td style="color:#64748b; font-size:.78rem">{{ cam.id }}</td>
+          <td class="fw-semibold">{{ cam.name }}</td>
+          <td><code style="font-size:.75rem">{{ cam.source }}</code></td>
+          <td style="color:#94a3b8; font-size:.82rem">{{ cam.location_label or '—' }}</td>
+          <td>
+            <span class="badge {% if svc_st == 'running' %}bg-success{% elif 'error' in svc_st %}bg-danger{% else %}bg-secondary{% endif %}">
+              {{ svc_st }}
+            </span>
+          </td>
+          <td>
+            <span class="badge {% if cam.enabled %}bg-success{% else %}bg-secondary{% endif %}">
+              {{ 'Enabled' if cam.enabled else 'Disabled' }}
+            </span>
+          </td>
+          <td>
+            <div class="d-flex gap-1 flex-wrap">
+              <a href="{{ url_for('zones', camera_id=cam.id) }}" class="action-btn ab-info">
+                <i class="bi bi-pentagon"></i> Zones
+              </a>
+              <button class="action-btn ab-warn"
+                      onclick="openEditCamera({{ cam.id }}, '{{ cam.name|e }}', '{{ cam.source|e }}', '{{ cam.location_label|e }}')">
+                <i class="bi bi-pencil"></i> Edit
+              </button>
+              <button class="action-btn ab-danger"
+                      onclick="confirmDelete('camera', {{ cam.id }}, '{{ cam.name|e }}')">
+                <i class="bi bi-trash"></i> Delete
+              </button>
+            </div>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7" class="text-center" style="color:#64748b; padding:32px">No cameras found.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Edit camera modal -->
+<div class="modal fade" id="editCameraModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <form method="POST" id="edit-camera-form" action="">
+        <div class="modal-header"><h6 class="modal-title"><i class="bi bi-pencil me-2"></i>Edit Camera</h6>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button></div>
+        <div class="modal-body">
+          <div class="mb-3">
+            <label class="form-label small" style="color:#94a3b8">Name</label>
+            <input type="text" name="name" id="ec-name" class="form-control" required />
+          </div>
+          <div class="mb-3">
+            <label class="form-label small" style="color:#94a3b8">Source</label>
+            <input type="text" name="source" id="ec-source" class="form-control" required />
+          </div>
+          <div class="mb-3">
+            <label class="form-label small" style="color:#94a3b8">Location label</label>
+            <input type="text" name="location_label" id="ec-location" class="form-control" placeholder="Optional" />
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="submit" class="btn btn-sm btn-outline-info">Save</button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════════════════════
+     TAB: EVENTS
+══════════════════════════════════════════════════════════════ -->
+{% elif tab == 'events' %}
+
+<div class="sv-card">
+  <div class="sv-card-header">
+    <span><i class="bi bi-bell me-2"></i>Detection Events</span>
+    <span class="badge bg-secondary">{{ table_data.total }}</span>
+  </div>
+  <div style="padding:14px 20px; border-bottom:1px solid rgba(255,255,255,.06)">
+    <form method="GET" action="{{ url_for('db_management', tab='events') }}" class="row g-2 align-items-end">
+      <input type="hidden" name="tab" value="events" />
+      <div class="col-sm-3">
+        <div class="db-search-wrap">
+          <i class="bi bi-search" style="font-size:.8rem"></i>
+          <input type="text" name="q" value="{{ q }}" placeholder="Search description…"
+                 class="form-control form-control-sm" style="background:#18181c; border-color:rgba(255,255,255,.1); color:#e2e8f0" />
+        </div>
+      </div>
+      <div class="col-sm-3">
+        <select name="event_type" class="form-select form-select-sm" style="background:#18181c; border-color:rgba(255,255,255,.1); color:#e2e8f0">
+          <option value="">All types</option>
+          {% for et in table_data.event_types %}
+          <option value="{{ et }}" {% if table_data.event_type_f == et %}selected{% endif %}>{{ et | replace('_',' ') | title }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-sm-2"><input type="date" name="date_from" value="{{ table_data.date_from }}"
+         class="form-control form-control-sm" style="background:#18181c; border-color:rgba(255,255,255,.1); color:#e2e8f0" /></div>
+      <div class="col-sm-2"><input type="date" name="date_to" value="{{ table_data.date_to }}"
+         class="form-control form-control-sm" style="background:#18181c; border-color:rgba(255,255,255,.1); color:#e2e8f0" /></div>
+      <div class="col-sm-2 d-flex gap-2">
+        <button type="submit" class="btn btn-sm btn-outline-secondary flex-grow-1">Filter</button>
+        <a href="{{ url_for('db_management', tab='events') }}" class="btn btn-sm btn-outline-secondary"><i class="bi bi-x-lg"></i></a>
+      </div>
+    </form>
+  </div>
+  <!-- Bulk delete -->
+  <form method="POST" action="{{ url_for('db_events_bulk_delete') }}" id="bulk-ev-form"
+        onsubmit="return confirm('Delete selected events?')">
+    <div class="table-responsive">
+      <table class="table mb-0">
+        <thead>
+          <tr>
+            <th style="width:36px"><input type="checkbox" id="ev-select-all" class="form-check-input" /></th>
+            <th>Time</th><th>Camera</th><th>Type</th><th class="hide-mobile">Zone</th>
+            <th class="hide-mobile">Conf.</th><th>Reviewed</th><th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for ev in table_data.events %}
+          <tr {% if not ev.reviewed_status %}style="background:rgba(220,53,69,.03)"{% endif %}>
+            <td><input type="checkbox" name="event_ids" value="{{ ev.id }}" class="form-check-input ev-cb" /></td>
+            <td style="font-size:.78rem; color:#94a3b8; white-space:nowrap">
+              {{ ev.timestamp.strftime('%m/%d %H:%M') }}
+            </td>
+            <td style="font-size:.82rem">{{ ev.camera.name if ev.camera else '—' }}</td>
+            <td>
+              {% if ev.event_type == 'zone_entry' %}<span class="badge" style="background:rgba(220,53,69,.15); color:#fca5a5; border:1px solid rgba(220,53,69,.2)">Zone Entry</span>
+              {% elif ev.event_type == 'motion_detected' %}<span class="badge" style="background:rgba(234,179,8,.15); color:#fde047; border:1px solid rgba(234,179,8,.2)">Motion</span>
+              {% elif ev.event_type == 'camera_disconnect' %}<span class="badge" style="background:rgba(100,116,139,.15); color:#94a3b8">Disconnect</span>
+              {% else %}<span class="badge bg-secondary">{{ ev.event_type }}</span>{% endif %}
+            </td>
+            <td class="hide-mobile" style="color:#64748b; font-size:.78rem">{{ ev.zone_name or '—' }}</td>
+            <td class="hide-mobile" style="font-size:.78rem">
+              {% if ev.confidence > 0 %}<span style="color:#22c55e">{{ "%.0f"|format(ev.confidence*100) }}%</span>{% else %}—{% endif %}
+            </td>
+            <td class="text-center">
+              {% if ev.reviewed_status %}<i class="bi bi-check-circle-fill" style="color:#22c55e"></i>
+              {% else %}<i class="bi bi-circle" style="color:#64748b"></i>{% endif %}
+            </td>
+            <td>
+              <div class="d-flex gap-1">
+                {% if not ev.reviewed_status %}
+                <form method="POST" action="{{ url_for('review_event', event_id=ev.id) }}" style="display:inline">
+                  <input type="hidden" name="notes" value="" />
+                  <button class="action-btn ab-success" type="submit" title="Mark reviewed"><i class="bi bi-check2"></i></button>
+                </form>
+                {% endif %}
+                <form method="POST" action="{{ url_for('db_event_delete', eid=ev.id) }}"
+                      onsubmit="return confirm('Delete this event?')" style="display:inline">
+                  <button class="action-btn ab-danger" type="submit"><i class="bi bi-trash"></i></button>
+                </form>
+              </div>
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="8" class="text-center" style="color:#64748b; padding:32px">No events found.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if table_data.events %}
+    <div style="padding:12px 20px; border-top:1px solid rgba(255,255,255,.06); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px">
+      <button type="submit" class="action-btn ab-danger" id="bulk-ev-btn" disabled>
+        <i class="bi bi-trash"></i> Delete Selected
+      </button>
+      <small style="color:#64748b">Page {{ table_data.page }} / {{ table_data.total_pages }} · {{ table_data.total }} total</small>
+    </div>
+    {% endif %}
+  </form>
+  {% if table_data.total_pages > 1 %}
+  <div style="padding:10px 20px; border-top:1px solid rgba(255,255,255,.06)">
+    <ul class="pagination pagination-sm mb-0">
+      {% if table_data.page > 1 %}
+      <li class="page-item"><a class="page-link" href="{{ url_for('db_management', tab='events', page=table_data.page-1, event_type=table_data.event_type_f, q=q) }}">&laquo;</a></li>
+      {% endif %}
+      {% for p in range([1, table_data.page-2]|max, [table_data.total_pages+1, table_data.page+3]|min) %}
+      <li class="page-item {% if p == table_data.page %}active{% endif %}">
+        <a class="page-link" href="{{ url_for('db_management', tab='events', page=p, event_type=table_data.event_type_f, q=q) }}">{{ p }}</a>
+      </li>
+      {% endfor %}
+      {% if table_data.page < table_data.total_pages %}
+      <li class="page-item"><a class="page-link" href="{{ url_for('db_management', tab='events', page=table_data.page+1, event_type=table_data.event_type_f, q=q) }}">&raquo;</a></li>
+      {% endif %}
+    </ul>
+  </div>
+  {% endif %}
+</div>
+
+<!-- ══════════════════════════════════════════════════════════════
+     TAB: RECORDINGS
+══════════════════════════════════════════════════════════════ -->
+{% elif tab == 'recordings' %}
+
+<div class="sv-card">
+  <div class="sv-card-header">
+    <span><i class="bi bi-film me-2"></i>Recordings</span>
+    <span class="badge bg-secondary">{{ table_data.total }}</span>
+  </div>
+  <div style="padding:14px 20px; border-bottom:1px solid rgba(255,255,255,.06)">
+    <form method="GET" action="{{ url_for('db_management', tab='recordings') }}" class="d-flex gap-2">
+      <input type="hidden" name="tab" value="recordings" />
+      <div class="db-search-wrap flex-grow-1">
+        <i class="bi bi-search" style="font-size:.8rem"></i>
+        <input type="text" name="q" value="{{ q }}" placeholder="Search filename…"
+               class="form-control form-control-sm" style="background:#18181c; border-color:rgba(255,255,255,.1); color:#e2e8f0" />
+      </div>
+      <button type="submit" class="btn btn-sm btn-outline-secondary">Search</button>
+      {% if q %}<a href="{{ url_for('db_management', tab='recordings') }}" class="btn btn-sm btn-outline-secondary"><i class="bi bi-x-lg"></i></a>{% endif %}
+    </form>
+  </div>
+  <div class="table-responsive">
+    <table class="table mb-0">
+      <thead>
+        <tr><th>ID</th><th>Camera</th><th>Started</th><th>Trigger</th><th>Duration</th><th>Size</th><th>Actions</th></tr>
+      </thead>
+      <tbody>
+        {% for rec in table_data.recordings %}
+        <tr>
+          <td style="color:#64748b; font-size:.78rem">{{ rec.id }}</td>
+          <td style="font-size:.82rem">{{ rec.camera.name if rec.camera else '—' }}</td>
+          <td style="font-size:.78rem; color:#94a3b8">{{ rec.started_at.strftime('%Y-%m-%d %H:%M') }}</td>
+          <td>
+            <span class="badge {% if rec.trigger == 'manual' %}bg-info{% else %}bg-danger{% endif %}" style="font-size:.68rem">
+              {{ rec.trigger }}
+            </span>
+          </td>
+          <td style="font-size:.78rem; color:#94a3b8">
+            {% if rec.duration_seconds and rec.duration_seconds > 0 %}{{ "%.0f"|format(rec.duration_seconds) }}s{% else %}—{% endif %}
+          </td>
+          <td style="font-size:.78rem; color:#94a3b8">
+            {% if rec.file_size_bytes and rec.file_size_bytes > 0 %}{{ (rec.file_size_bytes/1048576)|round(1) }} MB{% else %}—{% endif %}
+          </td>
+          <td>
+            <div class="d-flex gap-1">
+              <a href="{{ url_for('play_recording', recording_id=rec.id) }}" class="action-btn ab-info">
+                <i class="bi bi-play-fill"></i> Play
+              </a>
+              <a href="{{ url_for('download_recording', recording_id=rec.id) }}" class="action-btn ab-secondary">
+                <i class="bi bi-download"></i>
+              </a>
+              <form method="POST" action="{{ url_for('db_recording_delete', rid=rec.id) }}"
+                    onsubmit="return confirm('Delete this recording and its file?')" style="display:inline">
+                <button class="action-btn ab-danger" type="submit"><i class="bi bi-trash"></i></button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7" class="text-center" style="color:#64748b; padding:32px">No recordings found.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if table_data.total_pages > 1 %}
+  <div style="padding:10px 20px; border-top:1px solid rgba(255,255,255,.06); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px">
+    <small style="color:#64748b">Page {{ table_data.page }} / {{ table_data.total_pages }} · {{ table_data.total }} total</small>
+    <ul class="pagination pagination-sm mb-0">
+      {% if table_data.page > 1 %}
+      <li class="page-item"><a class="page-link" href="{{ url_for('db_management', tab='recordings', page=table_data.page-1, q=q) }}">&laquo;</a></li>
+      {% endif %}
+      {% if table_data.page < table_data.total_pages %}
+      <li class="page-item"><a class="page-link" href="{{ url_for('db_management', tab='recordings', page=table_data.page+1, q=q) }}">&raquo;</a></li>
+      {% endif %}
+    </ul>
+  </div>
+  {% endif %}
+</div>
+
+<!-- ══════════════════════════════════════════════════════════════
+     TAB: ZONES
+══════════════════════════════════════════════════════════════ -->
+{% elif tab == 'zones' %}
+
+<div class="sv-card">
+  <div class="sv-card-header">
+    <span><i class="bi bi-pentagon me-2"></i>Restricted Zones</span>
+    <span class="badge bg-secondary">{{ table_data.zones | length }}</span>
+  </div>
+  <div style="padding:14px 20px; border-bottom:1px solid rgba(255,255,255,.06)">
+    <form method="GET" action="{{ url_for('db_management', tab='zones') }}" class="d-flex gap-2">
+      <input type="hidden" name="tab" value="zones" />
+      <div class="db-search-wrap flex-grow-1">
+        <i class="bi bi-search" style="font-size:.8rem"></i>
+        <input type="text" name="q" value="{{ q }}" placeholder="Search by zone name…"
+               class="form-control form-control-sm" style="background:#18181c; border-color:rgba(255,255,255,.1); color:#e2e8f0" />
+      </div>
+      <button type="submit" class="btn btn-sm btn-outline-secondary">Search</button>
+      {% if q %}<a href="{{ url_for('db_management', tab='zones') }}" class="btn btn-sm btn-outline-secondary"><i class="bi bi-x-lg"></i></a>{% endif %}
+    </form>
+  </div>
+  <div class="table-responsive">
+    <table class="table mb-0">
+      <thead>
+        <tr><th>ID</th><th>Name</th><th>Camera</th><th>Enabled</th><th>Created</th><th>Actions</th></tr>
+      </thead>
+      <tbody>
+        {% for z in table_data.zones %}
+        <tr>
+          <td style="color:#64748b; font-size:.78rem">{{ z.id }}</td>
+          <td class="fw-semibold">{{ z.name }}</td>
+          <td style="font-size:.82rem">{{ z.camera.name if z.camera else '—' }}</td>
+          <td>
+            <span class="badge {% if z.enabled %}bg-success{% else %}bg-secondary{% endif %}">
+              {{ 'Yes' if z.enabled else 'No' }}
+            </span>
+          </td>
+          <td style="color:#64748b; font-size:.78rem">{{ z.created_at.strftime('%Y-%m-%d') }}</td>
+          <td>
+            <div class="d-flex gap-1">
+              <a href="{{ url_for('zones', camera_id=z.camera_id) }}" class="action-btn ab-info">
+                <i class="bi bi-pencil"></i> Edit
+              </a>
+              <form method="POST" action="{{ url_for('db_zone_delete', zid=z.id) }}"
+                    onsubmit="return confirm('Delete zone {{ z.name|e }}?')" style="display:inline">
+                <button class="action-btn ab-danger" type="submit"><i class="bi bi-trash"></i></button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="text-center" style="color:#64748b; padding:32px">No zones found.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════════════════════
+     TAB: BACKUPS
+══════════════════════════════════════════════════════════════ -->
+{% elif tab == 'backups' %}
+
+<div class="row g-3 mb-4">
+  <div class="col-md-4">
+    <div class="sv-card h-100">
+      <div class="sv-card-header"><span><i class="bi bi-cloud-arrow-up me-2"></i>Create Backup</span></div>
+      <div class="sv-card-body">
+        <p style="font-size:.84rem; color:#94a3b8">
+          Creates a consistent snapshot of the database using SQLite's safe online backup API.
+          The backup runs while the database is live — no downtime required.
+        </p>
+        <form method="POST" action="{{ url_for('db_backup_create') }}">
+          <button type="submit" class="btn btn-outline-info w-100"
+                  onclick="return confirm('Create a new database backup now?')">
+            <i class="bi bi-cloud-arrow-up me-2"></i>Create Backup Now
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+  <div class="col-md-8">
+    <div class="sv-card h-100">
+      <div class="sv-card-header">
+        <span><i class="bi bi-shield-check me-2"></i>Backup Status</span>
+      </div>
+      <div class="sv-card-body">
+        <div class="row g-3">
+          <div class="col-6">
+            <div style="font-size:1.5rem; font-weight:800; color:#f1f5f9">{{ overview.backup_count }}</div>
+            <div style="font-size:.7rem; color:#64748b; text-transform:uppercase; letter-spacing:.06em">Available Backups</div>
+          </div>
+          <div class="col-6">
+            <div style="font-size:.9rem; font-weight:600; color:#f1f5f9">{{ overview.latest_backup }}</div>
+            <div style="font-size:.7rem; color:#64748b; text-transform:uppercase; letter-spacing:.06em">Latest Backup</div>
+          </div>
+        </div>
+        <div class="mt-3 p-3 rounded" style="background:rgba(234,179,8,.06); border:1px solid rgba(234,179,8,.15); font-size:.78rem; color:#fde047">
+          <i class="bi bi-exclamation-triangle me-2"></i>
+          Restoring a backup stops all active cameras and replaces the live database.
+          A safety backup is created automatically before any restore.
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="sv-card">
+  <div class="sv-card-header">
+    <span><i class="bi bi-archive me-2"></i>Available Backups</span>
+    <span class="badge bg-secondary">{{ table_data.backups | length }}</span>
+  </div>
+  {% if table_data.backups %}
+  <div class="table-responsive">
+    <table class="table mb-0">
+      <thead>
+        <tr><th>Filename</th><th>Created</th><th>Size</th><th>Integrity</th><th>Actions</th></tr>
+      </thead>
+      <tbody>
+        {% for bk in table_data.backups %}
+        <tr>
+          <td style="font-size:.82rem; font-family:monospace; color:#94a3b8">{{ bk.filename }}</td>
+          <td style="font-size:.82rem">{{ bk.created }}</td>
+          <td style="font-size:.82rem; color:#94a3b8">{{ (bk.size/1024)|round(1) }} KB</td>
+          <td>
+            <span class="badge {% if bk.valid %}bg-success{% else %}bg-danger{% endif %}" style="font-size:.68rem">
+              {% if bk.valid %}<i class="bi bi-check2 me-1"></i>Valid{% else %}<i class="bi bi-x me-1"></i>Corrupt{% endif %}
+            </span>
+          </td>
+          <td>
+            <div class="d-flex gap-1 flex-wrap">
+              <a href="{{ url_for('db_backup_download', filename=bk.filename) }}"
+                 class="action-btn ab-info">
+                <i class="bi bi-download"></i> Download
+              </a>
+              {% if bk.valid %}
+              <form method="POST" action="{{ url_for('db_backup_restore') }}"
+                    onsubmit="return confirmRestore('{{ bk.filename|e }}')" style="display:inline">
+                <input type="hidden" name="filename" value="{{ bk.filename }}" />
+                <button type="submit" class="action-btn ab-warn">
+                  <i class="bi bi-arrow-counterclockwise"></i> Restore
+                </button>
+              </form>
+              {% endif %}
+              <form method="POST" action="{{ url_for('db_backup_delete') }}"
+                    onsubmit="return confirm('Permanently delete backup {{ bk.filename|e }}?')" style="display:inline">
+                <input type="hidden" name="filename" value="{{ bk.filename }}" />
+                <button type="submit" class="action-btn ab-danger">
+                  <i class="bi bi-trash"></i>
+                </button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div style="text-align:center; padding:48px 24px; color:#64748b">
+    <i class="bi bi-cloud-slash" style="font-size:3rem; opacity:.25; display:block; margin-bottom:12px"></i>
+    <div style="font-size:.95rem; font-weight:600; color:#94a3b8; margin-bottom:6px">No backups yet</div>
+    <div style="font-size:.84rem">Click "Create Backup Now" to create your first backup.</div>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+/* ── Edit user modal ───────────────────────────────────────── */
+function openEditUser(id, username, role) {
+  const form = document.getElementById('edit-user-form');
+  if (!form) return;
+  form.action = '/db-management/users/' + id + '/edit';
+  document.getElementById('edit-user-username').value = username;
+  document.getElementById('edit-user-role').value     = role;
+  new bootstrap.Modal(document.getElementById('editUserModal')).show();
+}
+
+/* ── Edit camera modal ─────────────────────────────────────── */
+function openEditCamera(id, name, source, location) {
+  const form = document.getElementById('edit-camera-form');
+  if (!form) return;
+  form.action = '/cameras/' + id + '/edit';
+  document.getElementById('ec-name').value     = name;
+  document.getElementById('ec-source').value   = source;
+  document.getElementById('ec-location').value = location;
+  new bootstrap.Modal(document.getElementById('editCameraModal')).show();
+}
+
+/* ── Toggle user active/inactive via AJAX ──────────────────── */
+function toggleUser(uid, btn) {
+  fetch('/db-management/users/' + uid + '/toggle', { method: 'POST' })
+    .then(r => r.json())
+    .then(d => {
+      if (!d.ok) { alert(d.error); return; }
+      location.reload();
+    })
+    .catch(() => alert('Request failed.'));
+}
+
+/* ── Generic delete confirmation ───────────────────────────── */
+function confirmDelete(type, id, name) {
+  if (!confirm('Delete ' + type + ' "' + name + '"?\nThis action cannot be undone.')) return;
+  const urls = {
+    user:   '/db-management/users/' + id + '/delete',
+    camera: '/cameras/' + id + '/delete',
+  };
+  fetch(urls[type], { method: 'POST' })
+    .then(r => { if (r.ok || r.redirected) location.reload(); })
+    .catch(() => location.reload());
+}
+
+/* ── Backup restore confirmation ───────────────────────────── */
+function confirmRestore(filename) {
+  return confirm(
+    'Restore from "' + filename + '"?\n\n' +
+    '• All active cameras will stop.\n' +
+    '• The current database will be replaced.\n' +
+    '• A safety backup is created first.\n\n' +
+    'Restart the application after restore completes.'
+  );
+}
+
+/* ── Bulk event delete checkboxes ──────────────────────────── */
+const evSelectAll = document.getElementById('ev-select-all');
+const bulkEvBtn   = document.getElementById('bulk-ev-btn');
+if (evSelectAll) {
+  evSelectAll.addEventListener('change', function() {
+    document.querySelectorAll('.ev-cb').forEach(cb => cb.checked = this.checked);
+    updateBulkBtn();
+  });
+}
+document.querySelectorAll('.ev-cb').forEach(cb => cb.addEventListener('change', updateBulkBtn));
+function updateBulkBtn() {
+  if (bulkEvBtn) bulkEvBtn.disabled = !document.querySelectorAll('.ev-cb:checked').length;
+}
+</script>
+{% endblock %}

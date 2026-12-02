@@ -1,0 +1,493 @@
+{% extends "base.html" %}
+{% block title %}Alerts & Notifications — SecureVision{% endblock %}
+{% set page_title = "Alerts & Notifications" %}
+{% set breadcrumbs = [("Dashboard", url_for("dashboard")), ("Alerts & Notifications", none)] %}
+
+{% block head %}
+<style>
+/* ── Clickable stat cards ───────────────────────────────────── */
+.alert-stat-link {
+  display: block;
+  text-decoration: none;
+  border-radius: 14px;
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+.alert-stat-link:hover { transform: translateY(-3px); box-shadow: 0 8px 24px rgba(0,0,0,0.5); }
+.alert-stat-link.active-filter .sv-stat-card {
+  border-color: rgba(220,53,69,0.5) !important;
+  box-shadow: 0 0 0 2px rgba(220,53,69,0.2);
+}
+.alert-stat-link .sv-stat-card { cursor: pointer; height: 100%; }
+
+/* ── Filter pill row ────────────────────────────────────────── */
+.filter-pills { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 500;
+  border: 1px solid rgba(255,255,255,0.1);
+  color: #9ca3af;
+  background: rgba(255,255,255,0.04);
+  cursor: pointer;
+  text-decoration: none;
+  transition: all 0.15s;
+}
+.filter-pill:hover { background: rgba(255,255,255,0.08); color: #f1f5f9; }
+.filter-pill.active {
+  background: rgba(220,53,69,0.18);
+  border-color: rgba(220,53,69,0.4);
+  color: #ff6b6b;
+}
+
+/* ── Event row ──────────────────────────────────────────────── */
+.alert-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 14px 20px;
+  border-bottom: 1px solid rgba(255,255,255,0.05);
+  transition: background 0.15s;
+}
+.alert-row:last-child { border-bottom: none; }
+.alert-row:hover { background: rgba(255,255,255,0.025); }
+.alert-row.unreviewed { background: rgba(220,53,69,0.03); }
+
+.alert-type-dot {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1rem;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.dot-zone     { background: rgba(220,53,69,0.15);  color: #fca5a5; }
+.dot-motion   { background: rgba(234,179,8,0.15);  color: #fde047; }
+.dot-disc     { background: rgba(100,116,139,0.15);color: #94a3b8; }
+.dot-other    { background: rgba(99,102,241,0.15); color: #a5b4fc; }
+
+.alert-body   { flex: 1; min-width: 0; }
+.alert-desc   { font-size: 0.84rem; color: #e2e8f0; line-height: 1.4; }
+.alert-meta   { font-size: 0.72rem; color: #64748b; margin-top: 4px; display: flex; flex-wrap: wrap; gap: 10px; }
+.alert-meta span { display: flex; align-items: center; gap: 3px; }
+
+.alert-actions { display: flex; gap: 6px; align-items: center; flex-shrink: 0; }
+.alert-time   { font-size: 0.7rem; color: #64748b; white-space: nowrap; flex-shrink: 0; }
+
+/* ── Search box ─────────────────────────────────────────────── */
+.alert-search-wrap { position: relative; }
+.alert-search-wrap i {
+  position: absolute; left: 10px; top: 50%;
+  transform: translateY(-50%); color: #64748b; font-size: 0.82rem; pointer-events: none;
+}
+.alert-search-wrap input {
+  padding-left: 32px !important;
+}
+
+/* Auto-refresh indicator */
+.refresh-dot {
+  display: inline-block;
+  width: 7px; height: 7px;
+  background: #22c55e;
+  border-radius: 50%;
+  animation: pulse-dot 2s infinite;
+  margin-right: 4px;
+}
+@keyframes pulse-dot {
+  0%,100% { opacity:1; } 50% { opacity:0.3; }
+}
+</style>
+{% endblock %}
+
+{% block content %}
+
+<!-- ── Page header ──────────────────────────────────────────────── -->
+<div class="page-header">
+  <h4>
+    <i class="bi bi-bell-fill" style="color:#eab308"></i>
+    Alerts &amp; Notifications
+  </h4>
+  <div class="d-flex gap-2 align-items-center">
+    <span style="font-size:.72rem; color:#64748b">
+      <span class="refresh-dot"></span>Auto-refreshes every 15 s
+    </span>
+    <a href="{{ url_for('events') }}" class="btn btn-sm btn-outline-secondary">
+      <i class="bi bi-clock-history me-1"></i>Full Event History
+    </a>
+  </div>
+</div>
+
+<!-- ── Clickable stat cards ──────────────────────────────────────── -->
+<div class="row g-3 mb-4">
+
+  <!-- Unreviewed -->
+  <div class="col-6 col-lg-3">
+    <a href="{{ url_for('alerts_notifications', filter='unreviewed') }}"
+       class="alert-stat-link {% if filter_type == 'unreviewed' %}active-filter{% endif %}">
+      <div class="sv-stat-card">
+        <div class="sv-stat-icon" style="background:rgba(239,68,68,0.15); color:#ef4444;">
+          <i class="bi bi-exclamation-triangle-fill"></i>
+        </div>
+        <div>
+          <div class="sv-stat-val" id="live-unreviewed">{{ unreviewed_count }}</div>
+          <div class="sv-stat-label">Unreviewed</div>
+        </div>
+      </div>
+    </a>
+  </div>
+
+  <!-- Zone entries -->
+  <div class="col-6 col-lg-3">
+    <a href="{{ url_for('alerts_notifications', filter='zone_entry') }}"
+       class="alert-stat-link {% if filter_type == 'zone_entry' %}active-filter{% endif %}">
+      <div class="sv-stat-card">
+        <div class="sv-stat-icon" style="background:rgba(220,53,69,0.15); color:#dc3545;">
+          <i class="bi bi-pentagon-fill"></i>
+        </div>
+        <div>
+          <div class="sv-stat-val" id="live-zone">{{ zone_count }}</div>
+          <div class="sv-stat-label">Zone Entries</div>
+        </div>
+      </div>
+    </a>
+  </div>
+
+  <!-- Motion -->
+  <div class="col-6 col-lg-3">
+    <a href="{{ url_for('alerts_notifications', filter='motion_detected') }}"
+       class="alert-stat-link {% if filter_type == 'motion_detected' %}active-filter{% endif %}">
+      <div class="sv-stat-card">
+        <div class="sv-stat-icon" style="background:rgba(234,179,8,0.15); color:#eab308;">
+          <i class="bi bi-activity"></i>
+        </div>
+        <div>
+          <div class="sv-stat-val" id="live-motion">{{ motion_count }}</div>
+          <div class="sv-stat-label">Motion Events</div>
+        </div>
+      </div>
+    </a>
+  </div>
+
+  <!-- Disconnects -->
+  <div class="col-6 col-lg-3">
+    <a href="{{ url_for('alerts_notifications', filter='camera_disconnect') }}"
+       class="alert-stat-link {% if filter_type == 'camera_disconnect' %}active-filter{% endif %}">
+      <div class="sv-stat-card">
+        <div class="sv-stat-icon" style="background:rgba(100,116,139,0.15); color:#94a3b8;">
+          <i class="bi bi-camera-video-off-fill"></i>
+        </div>
+        <div>
+          <div class="sv-stat-val" id="live-disc">{{ disc_count }}</div>
+          <div class="sv-stat-label">Disconnects</div>
+        </div>
+      </div>
+    </a>
+  </div>
+
+</div>
+
+<!-- ── Filter + search bar ───────────────────────────────────────── -->
+<div class="sv-card mb-3">
+  <div class="sv-card-body" style="padding:14px 20px">
+    <form method="GET" action="{{ url_for('alerts_notifications') }}" id="filter-form">
+      <input type="hidden" name="filter" id="filter-hidden" value="{{ filter_type }}" />
+
+      <div class="d-flex gap-3 align-items-center flex-wrap">
+        <!-- Filter pills -->
+        <div class="filter-pills flex-grow-1">
+          <span class="filter-pill {% if filter_type == 'all' %}active{% endif %}"
+                onclick="setFilter('all')" role="button">
+            <i class="bi bi-grid-3x3-gap-fill"></i> All
+          </span>
+          <span class="filter-pill {% if filter_type == 'unreviewed' %}active{% endif %}"
+                onclick="setFilter('unreviewed')" role="button">
+            <i class="bi bi-exclamation-circle"></i> Unreviewed
+            {% if unreviewed_count %}<span class="badge bg-danger ms-1" style="font-size:.6rem">{{ unreviewed_count }}</span>{% endif %}
+          </span>
+          <span class="filter-pill {% if filter_type == 'zone_entry' %}active{% endif %}"
+                onclick="setFilter('zone_entry')" role="button">
+            <i class="bi bi-pentagon-fill"></i> Zone Entry
+          </span>
+          <span class="filter-pill {% if filter_type == 'motion_detected' %}active{% endif %}"
+                onclick="setFilter('motion_detected')" role="button">
+            <i class="bi bi-activity"></i> Motion
+          </span>
+          <span class="filter-pill {% if filter_type == 'camera_disconnect' %}active{% endif %}"
+                onclick="setFilter('camera_disconnect')" role="button">
+            <i class="bi bi-camera-video-off"></i> Disconnect
+          </span>
+        </div>
+
+        <!-- Camera select -->
+        <select name="camera_id" class="form-select form-select-sm"
+                style="width:auto; min-width:140px; background:#18181c; border-color:rgba(255,255,255,.1); color:#e2e8f0"
+                onchange="this.form.submit()">
+          <option value="">All cameras</option>
+          {% for cam in cameras %}
+            <option value="{{ cam.id }}" {% if selected_camera == cam.id %}selected{% endif %}>
+              {{ cam.name }}
+            </option>
+          {% endfor %}
+        </select>
+
+        <!-- Search -->
+        <div class="alert-search-wrap">
+          <i class="bi bi-search"></i>
+          <input type="text" name="q" value="{{ search_q }}"
+                 placeholder="Search alerts…"
+                 class="form-control form-control-sm"
+                 style="width:180px; background:#18181c; border-color:rgba(255,255,255,.1); color:#e2e8f0"
+                 onchange="this.form.submit()" />
+        </div>
+
+        {% if filter_type != 'all' or search_q or selected_camera %}
+        <a href="{{ url_for('alerts_notifications') }}"
+           class="btn btn-xs btn-outline-secondary" title="Clear filters">
+          <i class="bi bi-x-lg"></i>
+        </a>
+        {% endif %}
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ── Events list ───────────────────────────────────────────────── -->
+<div class="sv-card">
+  <div class="sv-card-header">
+    <span>
+      <i class="bi bi-list-ul me-2"></i>
+      {% if filter_type == 'unreviewed' %}Unreviewed Alerts
+      {% elif filter_type == 'zone_entry' %}Zone Entry Events
+      {% elif filter_type == 'motion_detected' %}Motion Events
+      {% elif filter_type == 'camera_disconnect' %}Camera Disconnection Events
+      {% else %}All Alerts
+      {% endif %}
+      <span class="badge bg-secondary ms-1" style="font-size:.7rem">{{ total }}</span>
+    </span>
+    {% if events %}
+    <a href="{{ url_for('events') }}" class="btn btn-xs btn-outline-secondary">
+      Full history →
+    </a>
+    {% endif %}
+  </div>
+
+  <div id="alert-list-container">
+    {% if events %}
+      {% for event in events %}
+      {% set dot_cls = 'dot-zone' if event.event_type == 'zone_entry'
+                  else 'dot-motion' if event.event_type == 'motion_detected'
+                  else 'dot-disc' if event.event_type == 'camera_disconnect'
+                  else 'dot-other' %}
+      {% set icon = 'bi-pentagon-fill' if event.event_type == 'zone_entry'
+               else 'bi-activity' if event.event_type == 'motion_detected'
+               else 'bi-camera-video-off-fill' if event.event_type == 'camera_disconnect'
+               else 'bi-bell-fill' %}
+
+      <div class="alert-row {% if not event.reviewed_status %}unreviewed{% endif %}"
+           id="alert-row-{{ event.id }}">
+
+        <!-- Type dot -->
+        <div class="alert-type-dot {{ dot_cls }}">
+          <i class="bi {{ icon }}"></i>
+        </div>
+
+        <!-- Body -->
+        <div class="alert-body">
+          <div class="alert-desc">{{ event.description }}</div>
+          <div class="alert-meta">
+            <span>
+              <i class="bi bi-camera2"></i>
+              {{ event.camera.name if event.camera else 'Unknown' }}
+            </span>
+            {% if event.zone_name %}
+            <span>
+              <i class="bi bi-pentagon"></i>{{ event.zone_name }}
+            </span>
+            {% endif %}
+            {% if event.confidence > 0 %}
+            <span>
+              <i class="bi bi-bullseye"></i>{{ "%.0f"|format(event.confidence * 100) }}% confidence
+            </span>
+            {% endif %}
+            <span>
+              {% if event.reviewed_status %}
+                <i class="bi bi-check-circle-fill" style="color:#22c55e"></i>
+                Reviewed{% if event.notes %} · {{ event.notes[:40] }}{% if event.notes|length > 40 %}…{% endif %}{% endif %}
+              {% else %}
+                <i class="bi bi-clock" style="color:#f97316"></i>
+                <span style="color:#f97316">Pending review</span>
+              {% endif %}
+            </span>
+          </div>
+        </div>
+
+        <!-- Timestamp -->
+        <div class="d-flex flex-column align-items-end gap-2">
+          <div class="alert-time">
+            {{ event.timestamp.strftime('%Y-%m-%d') }}<br>
+            <span style="font-size:.68rem">{{ event.timestamp.strftime('%H:%M:%S') }}</span>
+          </div>
+
+          <!-- Actions -->
+          <div class="alert-actions">
+            {% if not event.reviewed_status %}
+            <button class="btn btn-xs btn-outline-success"
+                    title="Mark as reviewed"
+                    onclick="markReviewed({{ event.id }}, this)">
+              <i class="bi bi-check2"></i>
+            </button>
+            {% endif %}
+            <a href="{{ url_for('events') }}?camera_id={{ event.camera_id }}"
+               class="btn btn-xs btn-outline-secondary" title="View camera events">
+              <i class="bi bi-arrow-right"></i>
+            </a>
+          </div>
+        </div>
+
+      </div>
+      {% endfor %}
+
+    {% else %}
+      <div style="text-align:center; padding:48px 24px; color:#64748b">
+        <i class="bi bi-check-circle" style="font-size:3rem; opacity:.25; display:block; margin-bottom:12px"></i>
+        <div style="font-size:1rem; font-weight:600; color:#94a3b8; margin-bottom:6px">No alerts found</div>
+        <div style="font-size:.84rem">
+          {% if filter_type != 'all' or search_q or selected_camera %}
+            No events match the current filters.
+            <a href="{{ url_for('alerts_notifications') }}" style="color:#93c5fd">Clear filters</a>
+          {% else %}
+            Alerts appear here when cameras detect activity.
+          {% endif %}
+        </div>
+      </div>
+    {% endif %}
+  </div>
+</div>
+
+<!-- ── Pagination ────────────────────────────────────────────────── -->
+{% if total_pages > 1 %}
+<nav class="d-flex justify-content-between align-items-center mt-3 flex-wrap gap-2">
+  <small style="color:#64748b">
+    Page {{ page }} of {{ total_pages }} · {{ total }} total
+  </small>
+  <ul class="pagination pagination-sm mb-0">
+    {% if page > 1 %}
+    <li class="page-item">
+      <a class="page-link" href="{{ url_for('alerts_notifications',
+           filter=filter_type, q=search_q, camera_id=selected_camera, page=page-1) }}">
+        &laquo;
+      </a>
+    </li>
+    {% endif %}
+    {% for p in range([1, page-2]|max, [total_pages+1, page+3]|min) %}
+    <li class="page-item {% if p == page %}active{% endif %}">
+      <a class="page-link" href="{{ url_for('alerts_notifications',
+           filter=filter_type, q=search_q, camera_id=selected_camera, page=p) }}">
+        {{ p }}
+      </a>
+    </li>
+    {% endfor %}
+    {% if page < total_pages %}
+    <li class="page-item">
+      <a class="page-link" href="{{ url_for('alerts_notifications',
+           filter=filter_type, q=search_q, camera_id=selected_camera, page=page+1) }}">
+        &raquo;
+      </a>
+    </li>
+    {% endif %}
+  </ul>
+</nav>
+{% endif %}
+
+<!-- ── Review modal ─────────────────────────────────────────────── -->
+<div class="modal fade" id="reviewModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content" style="background:#111115; border:1px solid rgba(255,255,255,.12); border-radius:14px">
+      <form method="POST" id="review-form" action="">
+        <div class="modal-header" style="border-color:rgba(255,255,255,.08)">
+          <h6 class="modal-title">
+            <i class="bi bi-check2-circle me-2" style="color:#22c55e"></i>Mark as Reviewed
+          </h6>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <label class="form-label" style="color:#94a3b8; font-size:.82rem">
+            Operator notes <span style="color:#64748b">(optional)</span>
+          </label>
+          <textarea name="notes" id="review-notes" rows="3"
+                    class="form-control"
+                    style="background:#18181c; border-color:rgba(255,255,255,.1); color:#e2e8f0"
+                    placeholder="Add a brief observation…"></textarea>
+        </div>
+        <div class="modal-footer" style="border-color:rgba(255,255,255,.08)">
+          <button type="submit" class="btn btn-sm btn-outline-success">
+            <i class="bi bi-check2 me-1"></i>Save Review
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">
+            Cancel
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+/* ── Filter pills ───────────────────────────────────────────── */
+function setFilter(val) {
+  document.getElementById('filter-hidden').value = val;
+  document.getElementById('filter-form').submit();
+}
+
+/* ── Mark as reviewed (opens modal then POSTs) ──────────────── */
+let _pendingReviewId = null;
+let _pendingBtn      = null;
+
+function markReviewed(eventId, btn) {
+  _pendingReviewId = eventId;
+  _pendingBtn      = btn;
+  document.getElementById('review-form').action = '/events/' + eventId + '/review';
+  document.getElementById('review-notes').value  = '';
+  new bootstrap.Modal(document.getElementById('reviewModal')).show();
+}
+
+// After the form POSTs successfully, fade out the row
+document.getElementById('review-form').addEventListener('submit', function(e) {
+  // Allow normal POST — the page will reload
+  // But optimistically fade the row for instant feedback
+  if (_pendingReviewId) {
+    const row = document.getElementById('alert-row-' + _pendingReviewId);
+    if (row) { row.style.opacity = '0.4'; row.style.pointerEvents = 'none'; }
+  }
+});
+
+/* ── Live stat counter refresh ──────────────────────────────── */
+function refreshCounts() {
+  fetch('/api/stats')
+    .then(r => r.json())
+    .then(d => {
+      const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+      setVal('live-unreviewed', d.unreviewed_events);
+      // Zone / motion / disconnect require separate API — use count from full api/stats fallback
+    })
+    .catch(() => {});
+}
+refreshCounts();
+setInterval(refreshCounts, 15000);
+
+/* ── Auto-reload the full page every 60 s to pick up new events ── */
+let _autoReloadTimer = setTimeout(() => location.reload(), 60000);
+// Reset timer on user interaction
+document.addEventListener('click',   () => { clearTimeout(_autoReloadTimer); _autoReloadTimer = setTimeout(() => location.reload(), 60000); });
+document.addEventListener('keydown', () => { clearTimeout(_autoReloadTimer); _autoReloadTimer = setTimeout(() => location.reload(), 60000); });
+</script>
+{% endblock %}

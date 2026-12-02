@@ -1,0 +1,238 @@
+{% extends "base.html" %}
+{% block title %}Dashboard — SecureVision{% endblock %}
+{% set page_title = "Dashboard" %}
+{% set breadcrumbs = [] %}
+
+{% block content %}
+
+<!-- Stats row -->
+<div class="row g-3 mb-4">
+  <div class="col-6 col-xl-2">
+    <div class="sv-stat-card">
+      <div class="sv-stat-icon" style="background:rgba(220,53,69,0.15);color:#dc3545;">
+        <i class="bi bi-camera-video-fill"></i>
+      </div>
+      <div>
+        <div class="sv-stat-val" id="stat-active-cameras">—</div>
+        <div class="sv-stat-label">Active Cameras</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-xl-2">
+    <div class="sv-stat-card">
+      <div class="sv-stat-icon" style="background:rgba(34,197,94,0.15);color:#22c55e;">
+        <i class="bi bi-person-fill"></i>
+      </div>
+      <div>
+        <div class="sv-stat-val" id="stat-persons">—</div>
+        <div class="sv-stat-label">People Detected</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-xl-2">
+    <div class="sv-stat-card">
+      <div class="sv-stat-icon" style="background:rgba(234,179,8,0.15);color:#eab308;">
+        <i class="bi bi-bell-fill"></i>
+      </div>
+      <div>
+        <div class="sv-stat-val" id="stat-total-events">—</div>
+        <div class="sv-stat-label">Total Events</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-xl-2">
+    <div class="sv-stat-card">
+      <div class="sv-stat-icon" style="background:rgba(239,68,68,0.15);color:#ef4444;">
+        <i class="bi bi-exclamation-circle-fill"></i>
+      </div>
+      <div>
+        <div class="sv-stat-val" id="stat-unreviewed">—</div>
+        <div class="sv-stat-label">Unreviewed</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-xl-2">
+    <div class="sv-stat-card">
+      <div class="sv-stat-icon" style="background:rgba(20,184,166,0.15);color:#2dd4bf;">
+        <i class="bi bi-film"></i>
+      </div>
+      <div>
+        <div class="sv-stat-val" id="stat-recordings">—</div>
+        <div class="sv-stat-label">Recordings</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-xl-2">
+    <div class="sv-stat-card">
+      <div class="sv-stat-icon" style="background:rgba(220,53,69,0.2);color:#ff6b6b;">
+        <i class="bi bi-record-circle-fill"></i>
+      </div>
+      <div>
+        <div class="sv-stat-val" id="stat-active-recs">—</div>
+        <div class="sv-stat-label">Recording Now</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="row g-3">
+
+  <!-- Camera feeds (left) -->
+  <div class="col-lg-8">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+      <h6 class="mb-0" style="color:#9ca3af">
+        <i class="bi bi-camera-video me-1 text-danger"></i> Live Feeds
+      </h6>
+      <div class="d-flex gap-2">
+        <a href="{{ url_for('live_monitoring') }}" class="btn btn-xs btn-outline-secondary">
+          <i class="bi bi-fullscreen me-1"></i>Expand
+        </a>
+        <a href="{{ url_for('cameras') }}" class="btn btn-xs btn-outline-secondary">
+          <i class="bi bi-gear me-1"></i>Manage
+        </a>
+      </div>
+    </div>
+
+    {% if cameras %}
+      {% for cam in cameras %}
+      {% set svc = service_status.get(cam.id, {}) %}
+      <div class="sv-card mb-3" id="cam-card-{{ cam.id }}">
+        <!-- Header -->
+        <div class="sv-card-header">
+          <div class="d-flex align-items-center gap-2">
+            <i class="bi bi-camera2 text-secondary"></i>
+            <span class="fw-semibold">{{ cam.name }}</span>
+            {% if cam.location_label %}
+              <small class="text-secondary">· {{ cam.location_label }}</small>
+            {% endif %}
+          </div>
+          <div class="d-flex gap-1 align-items-center flex-wrap">
+            <span id="persons-badge-{{ cam.id }}" class="badge bg-success d-none">
+              <i class="bi bi-person-fill"></i> <span id="persons-count-{{ cam.id }}">0</span>
+            </span>
+            <span id="motion-badge-{{ cam.id }}" class="badge bg-warning text-dark d-none">Motion</span>
+            <span id="rec-badge-{{ cam.id }}" class="badge bg-danger d-none badge-pulse">
+              <i class="bi bi-record-circle"></i> <span id="rec-time-{{ cam.id }}">00:00</span>
+            </span>
+            <span id="status-badge-{{ cam.id }}"
+                  class="badge {% if svc.get('status') == 'running' %}bg-success badge-pulse{% else %}bg-secondary{% endif %}">
+              {{ svc.get('status', 'stopped') }}
+            </span>
+            <button class="btn btn-xs btn-success" id="btn-start-{{ cam.id }}"
+                    onclick="startCamera({{ cam.id }})"
+                    {% if svc.get('status') == 'running' %}style="display:none"{% endif %}>
+              <i class="bi bi-play-fill"></i> Start
+            </button>
+            <button class="btn btn-xs btn-danger" id="btn-stop-{{ cam.id }}"
+                    onclick="stopCamera({{ cam.id }})"
+                    {% if svc.get('status') != 'running' %}style="display:none"{% endif %}>
+              <i class="bi bi-stop-fill"></i> Stop
+            </button>
+            <button class="btn btn-xs btn-outline-danger" id="btn-rec-start-{{ cam.id }}"
+                    onclick="startRecording({{ cam.id }})"
+                    title="Start Recording"
+                    {% if svc.get('status') != 'running' or svc.get('is_recording') %}style="display:none"{% endif %}>
+              <i class="bi bi-record-circle"></i>
+            </button>
+            <button class="btn btn-xs btn-danger" id="btn-rec-stop-{{ cam.id }}"
+                    onclick="stopRecording({{ cam.id }})"
+                    title="Stop Recording"
+                    {% if not svc.get('is_recording') %}style="display:none"{% endif %}>
+              <i class="bi bi-stop-circle"></i>
+            </button>
+            <a href="{{ url_for('zones', camera_id=cam.id) }}" class="btn btn-xs btn-outline-warning">
+              <i class="bi bi-pentagon"></i>
+            </a>
+          </div>
+        </div>
+        <!-- Stream -->
+        <div style="background:#050507; min-height:170px; display:flex; align-items:center; justify-content:center;">
+          <img id="stream-{{ cam.id }}"
+               src="{% if svc.get('status') == 'running' %}/stream/{{ cam.id }}{% endif %}"
+               alt="Live stream"
+               class="img-fluid w-100"
+               style="max-height:320px; object-fit:contain; display:{% if svc.get('status') == 'running' %}block{% else %}none{% endif %};"
+               onerror="handleStreamError({{ cam.id }})" />
+          <div id="placeholder-{{ cam.id }}"
+               style="display:{% if svc.get('status') == 'running' %}none{% else %}flex{% endif %};"
+               class="flex-column align-items-center justify-content-center w-100 py-5">
+            <i class="bi bi-camera-video-off" style="font-size:2.5rem; color:#374151"></i>
+            <div class="mt-2 small" style="color:#6b7280">Press Start to begin monitoring</div>
+          </div>
+        </div>
+      </div>
+      {% endfor %}
+    {% else %}
+      <div class="sv-card">
+        <div class="sv-card-body text-center py-5">
+          <i class="bi bi-camera-video-off" style="font-size:3rem; color:#374151"></i>
+          <div class="mt-3" style="color:#6b7280">No cameras configured yet.</div>
+          <a href="{{ url_for('cameras') }}" class="btn btn-sm btn-outline-danger mt-3">
+            <i class="bi bi-plus-circle me-1"></i>Add Camera
+          </a>
+        </div>
+      </div>
+    {% endif %}
+  </div>
+
+  <!-- Right column -->
+  <div class="col-lg-4">
+
+    <!-- Recent Alerts -->
+    <div class="sv-card mb-3">
+      <div class="sv-card-header">
+        <span><i class="bi bi-bell-fill me-1 text-warning"></i>Recent Alerts</span>
+        <a href="{{ url_for('alerts_notifications') }}" class="btn btn-xs btn-outline-secondary">All</a>
+      </div>
+      <div id="alert-list" style="max-height:34vh; overflow-y:auto;">
+        <div id="no-alerts" class="text-center py-4" style="color:#6b7280">
+          <i class="bi bi-check-circle" style="font-size:1.8rem; opacity:.4"></i>
+          <div class="mt-1 small">No alerts yet.</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Recent Recordings -->
+    <div class="sv-card">
+      <div class="sv-card-header">
+        <span><i class="bi bi-film me-1 text-info"></i>Recent Recordings</span>
+        <a href="{{ url_for('recordings') }}" class="btn btn-xs btn-outline-secondary">All</a>
+      </div>
+      <div>
+        {% if recent_recordings %}
+          {% for rec in recent_recordings %}
+          <div class="d-flex gap-2 align-items-center px-3 py-2"
+               style="border-bottom:1px solid rgba(255,255,255,0.05)">
+            <img src="{{ url_for('serve_thumbnail', recording_id=rec.id) }}"
+                 width="56" height="32" class="rounded flex-shrink-0"
+                 style="object-fit:cover; background:#1a1a1f" />
+            <div class="flex-grow-1 overflow-hidden">
+              <div class="small fw-semibold text-truncate" style="color:#e2e8f0">{{ rec.camera.name }}</div>
+              <div style="font-size:0.68rem; color:#6b7280">
+                {{ rec.started_at.strftime('%m/%d %H:%M') }}
+                · {{ rec.trigger }}
+                {% if rec.duration_seconds %}· {{ "%.0f"|format(rec.duration_seconds) }}s{% endif %}
+              </div>
+            </div>
+            <a href="{{ url_for('play_recording', recording_id=rec.id) }}"
+               class="btn btn-xs btn-outline-info flex-shrink-0">
+              <i class="bi bi-play-fill"></i>
+            </a>
+          </div>
+          {% endfor %}
+        {% else %}
+          <div class="text-center py-4" style="color:#6b7280">
+            <i class="bi bi-film" style="font-size:1.5rem; opacity:.4"></i>
+            <div class="mt-1 small">No recordings yet.</div>
+          </div>
+        {% endif %}
+      </div>
+    </div>
+
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+{% endblock %}

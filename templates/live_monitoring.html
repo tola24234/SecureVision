@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% block title %}Live Monitoring — SecureVision{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <h4><i class="bi bi-camera-video-fill text-danger me-2"></i>Live Monitoring</h4>
+  <div class="d-flex gap-2">
+    <a href="{{ url_for('cameras') }}" class="btn btn-sm btn-outline-secondary">
+      <i class="bi bi-gear me-1"></i>Manage Cameras
+    </a>
+    <a href="{{ url_for('recordings') }}" class="btn btn-sm btn-outline-info">
+      <i class="bi bi-film me-1"></i>Recordings
+    </a>
+  </div>
+</div>
+
+{% if cameras %}
+<div class="row g-3">
+  {% for cam in cameras %}
+  {% set svc = service_status.get(cam.id, {}) %}
+  <div class="col-xl-6">
+    <div class="sv-card">
+      <div class="sv-card-header">
+        <div class="d-flex align-items-center gap-2">
+          <i class="bi bi-camera2 text-secondary"></i>
+          <span>{{ cam.name }}</span>
+          {% if cam.location_label %}
+            <small class="text-secondary">· {{ cam.location_label }}</small>
+          {% endif %}
+        </div>
+        <div class="d-flex gap-1 align-items-center flex-wrap">
+          <span id="persons-badge-{{ cam.id }}" class="badge bg-success d-none">
+            <i class="bi bi-person-fill"></i> <span id="persons-count-{{ cam.id }}">0</span>
+          </span>
+          <span id="motion-badge-{{ cam.id }}" class="badge bg-warning text-dark d-none">Motion</span>
+          <span id="rec-badge-{{ cam.id }}" class="badge bg-danger d-none badge-pulse">
+            <i class="bi bi-record-circle"></i> <span id="rec-time-{{ cam.id }}">00:00</span>
+          </span>
+          <span id="status-badge-{{ cam.id }}"
+                class="badge {% if svc.get('status') == 'running' %}bg-success badge-pulse{% else %}bg-secondary{% endif %}">
+            {{ svc.get('status', 'stopped') }}
+          </span>
+          <button class="btn btn-xs btn-success" id="btn-start-{{ cam.id }}"
+                  onclick="startCamera({{ cam.id }})"
+                  {% if svc.get('status') == 'running' %}style="display:none"{% endif %}>
+            <i class="bi bi-play-fill"></i> Start
+          </button>
+          <button class="btn btn-xs btn-danger" id="btn-stop-{{ cam.id }}"
+                  onclick="stopCamera({{ cam.id }})"
+                  {% if svc.get('status') != 'running' %}style="display:none"{% endif %}>
+            <i class="bi bi-stop-fill"></i> Stop
+          </button>
+          <button class="btn btn-xs btn-outline-danger" id="btn-rec-start-{{ cam.id }}"
+                  onclick="startRecording({{ cam.id }})"
+                  {% if svc.get('status') != 'running' or svc.get('is_recording') %}style="display:none"{% endif %}>
+            <i class="bi bi-record-circle"></i>
+          </button>
+          <button class="btn btn-xs btn-danger" id="btn-rec-stop-{{ cam.id }}"
+                  onclick="stopRecording({{ cam.id }})"
+                  {% if not svc.get('is_recording') %}style="display:none"{% endif %}>
+            <i class="bi bi-stop-circle"></i>
+          </button>
+          <a href="{{ url_for('zones', camera_id=cam.id) }}" class="btn btn-xs btn-outline-warning">
+            <i class="bi bi-pentagon"></i>
+          </a>
+        </div>
+      </div>
+      <div style="background:#050507; min-height:200px; display:flex; align-items:center; justify-content:center;">
+        <img id="stream-{{ cam.id }}"
+             src="{% if svc.get('status') == 'running' %}/stream/{{ cam.id }}{% endif %}"
+             class="img-fluid w-100"
+             style="max-height:360px; object-fit:contain; display:{% if svc.get('status') == 'running' %}block{% else %}none{% endif %};"
+             onerror="handleStreamError({{ cam.id }})" />
+        <div id="placeholder-{{ cam.id }}"
+             style="display:{% if svc.get('status') == 'running' %}none{% else %}flex{% endif %};"
+             class="flex-column align-items-center justify-content-center text-secondary w-100 py-5">
+          <i class="bi bi-camera-video-off" style="font-size:3rem; opacity:0.3"></i>
+          <div class="mt-2 small">Press Start to begin monitoring</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<div class="sv-card">
+  <div class="sv-card-body text-center py-5">
+    <i class="bi bi-camera-video-off text-secondary" style="font-size:3rem"></i>
+    <div class="mt-3 text-secondary">No cameras configured.</div>
+    <a href="{{ url_for('cameras') }}" class="btn btn-sm btn-outline-danger mt-3">
+      <i class="bi bi-plus-circle me-1"></i>Add Camera
+    </a>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+{% endblock %}

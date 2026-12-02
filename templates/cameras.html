@@ -1,0 +1,257 @@
+{% extends "base.html" %}
+{% block title %}Camera Management — SecureVision{% endblock %}
+{% set page_title = "Camera Management" %}
+{% set breadcrumbs = [("Dashboard", url_for("dashboard")), ("Camera Management", none)] %}
+
+{% block content %}
+
+<div class="page-header">
+  <h4><i class="bi bi-camera2" style="color:var(--c-red)"></i> Camera Management</h4>
+  <span class="badge bg-secondary" style="font-size:.8rem; padding:5px 12px;">
+    {{ cameras|length }} camera{{ 's' if cameras|length != 1 else '' }}
+  </span>
+</div>
+
+<div class="row g-4">
+
+  <!-- ── Camera list ─────────────────────────────────────────────── -->
+  <div class="col-lg-8">
+    <div class="sv-card">
+      <div class="sv-card-header">
+        <span><i class="bi bi-list-ul me-2"></i>Configured Cameras</span>
+        {% if cameras %}
+        <span class="badge bg-secondary">{{ cameras|length }}</span>
+        {% endif %}
+      </div>
+
+      {% if cameras %}
+      <!-- Desktop table -->
+      <div class="d-none d-md-block">
+        <table class="table mb-0">
+          <thead>
+            <tr>
+              <th>Camera</th>
+              <th>Source</th>
+              <th class="hide-mobile">Location</th>
+              <th>Status</th>
+              <th style="width:160px">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for cam in cameras %}
+            {% set st = service_status.get(cam.id, 'stopped') %}
+            <tr>
+              <td>
+                <div class="d-flex align-items-center gap-2">
+                  <div class="camera-icon" style="width:32px; height:32px; font-size:.9rem;">
+                    <i class="bi bi-camera-video-fill"></i>
+                  </div>
+                  <div>
+                    <div class="fw-semibold" style="font-size:.88rem">{{ cam.name }}</div>
+                    {% if cam.location_label %}
+                    <div style="font-size:.7rem; color:var(--c-text3)">{{ cam.location_label }}</div>
+                    {% endif %}
+                  </div>
+                </div>
+              </td>
+              <td><code>{{ cam.source }}</code></td>
+              <td class="hide-mobile" style="color:var(--c-text3); font-size:.82rem">
+                {{ cam.location_label or '—' }}
+              </td>
+              <td>
+                <span class="badge {% if st == 'running' %}bg-success badge-pulse{% elif 'error' in st %}bg-danger{% else %}bg-secondary{% endif %}">
+                  {{ st }}
+                </span>
+              </td>
+              <td>
+                <div class="d-flex gap-1">
+                  <a href="{{ url_for('zones', camera_id=cam.id) }}"
+                     class="btn btn-xs btn-outline-warning" title="Manage zones">
+                    <i class="bi bi-pentagon"></i><span class="d-none d-lg-inline ms-1">Zones</span>
+                  </a>
+                  <button class="btn btn-xs btn-outline-info btn-icon"
+                          title="Edit camera"
+                          data-bs-toggle="modal"
+                          data-bs-target="#editCameraModal"
+                          data-cam-id="{{ cam.id }}"
+                          data-cam-name="{{ cam.name }}"
+                          data-cam-source="{{ cam.source }}"
+                          data-cam-location="{{ cam.location_label }}">
+                    <i class="bi bi-pencil"></i>
+                  </button>
+                  <form method="POST" action="{{ url_for('delete_camera', camera_id=cam.id) }}"
+                        onsubmit="return confirm('Remove \'{{ cam.name }}\'? Active monitoring will stop.')">
+                    <button class="btn btn-xs btn-outline-danger btn-icon" title="Delete camera">
+                      <i class="bi bi-trash"></i>
+                    </button>
+                  </form>
+                </div>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Mobile card list -->
+      <div class="d-md-none">
+        {% for cam in cameras %}
+        {% set st = service_status.get(cam.id, 'stopped') %}
+        <div class="camera-row">
+          <div class="camera-icon">
+            <i class="bi bi-camera-video-fill"></i>
+          </div>
+          <div class="camera-info">
+            <div class="camera-name">{{ cam.name }}</div>
+            <div class="camera-meta">
+              <code style="font-size:.7rem">{{ cam.source }}</code>
+              {% if cam.location_label %} · {{ cam.location_label }}{% endif %}
+            </div>
+            <div class="mt-1">
+              <span class="badge {% if st == 'running' %}bg-success badge-pulse{% elif 'error' in st %}bg-danger{% else %}bg-secondary{% endif %}">
+                {{ st }}
+              </span>
+            </div>
+          </div>
+          <div class="d-flex flex-column gap-1">
+            <a href="{{ url_for('zones', camera_id=cam.id) }}"
+               class="btn btn-xs btn-outline-warning">
+              <i class="bi bi-pentagon"></i>
+            </a>
+            <button class="btn btn-xs btn-outline-info btn-icon"
+                    data-bs-toggle="modal" data-bs-target="#editCameraModal"
+                    data-cam-id="{{ cam.id }}" data-cam-name="{{ cam.name }}"
+                    data-cam-source="{{ cam.source }}" data-cam-location="{{ cam.location_label }}">
+              <i class="bi bi-pencil"></i>
+            </button>
+            <form method="POST" action="{{ url_for('delete_camera', camera_id=cam.id) }}"
+                  onsubmit="return confirm('Remove this camera?')">
+              <button class="btn btn-xs btn-outline-danger btn-icon">
+                <i class="bi bi-trash"></i>
+              </button>
+            </form>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+
+      {% else %}
+      <div class="empty-state">
+        <i class="bi bi-camera-video-off empty-state-icon"></i>
+        <div class="empty-state-title">No cameras configured</div>
+        <div class="empty-state-desc">Add your first camera using the form.</div>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- ── Add camera ──────────────────────────────────────────────── -->
+  <div class="col-lg-4">
+    <div class="sv-card">
+      <div class="sv-card-header">
+        <span><i class="bi bi-plus-circle me-2"></i>Add Camera</span>
+      </div>
+      <div class="sv-card-body">
+        <form method="POST" action="{{ url_for('add_camera') }}">
+          <div class="settings-field">
+            <label class="form-label">Name <span style="color:var(--c-red)">*</span></label>
+            <input type="text" name="name"
+                   class="form-control"
+                   placeholder="e.g. Front Entrance" required />
+          </div>
+          <div class="settings-field">
+            <label class="form-label">Source <span style="color:var(--c-red)">*</span></label>
+            <input type="text" name="source"
+                   class="form-control"
+                   placeholder="0  or  /path/video.mp4  or  rtsp://…"
+                   value="0" required />
+            <div class="form-text">
+              <code>0</code> = default webcam &nbsp;·&nbsp; file path &nbsp;·&nbsp; RTSP URL
+            </div>
+          </div>
+          <div class="settings-field">
+            <label class="form-label">Location <span style="color:var(--c-text3); font-weight:400">(optional)</span></label>
+            <input type="text" name="location_label"
+                   class="form-control"
+                   placeholder="e.g. Building A, Gate 1" />
+          </div>
+          <button type="submit" class="btn btn-danger w-100 mt-1">
+            <i class="bi bi-plus-circle"></i> Add Camera
+          </button>
+        </form>
+      </div>
+    </div>
+
+    <!-- Help tip -->
+    <div class="sv-card mt-3">
+      <div class="sv-card-header">
+        <span><i class="bi bi-lightbulb me-2"></i>Source Guide</span>
+      </div>
+      <div class="sv-card-body" style="font-size:.82rem; color:var(--c-text3); line-height:1.8">
+        <div class="d-flex gap-2 mb-1">
+          <code>0</code><span>Default laptop / USB webcam</span>
+        </div>
+        <div class="d-flex gap-2 mb-1">
+          <code>1</code><span>Second USB webcam</span>
+        </div>
+        <div class="d-flex gap-2 mb-1">
+          <code>video.mp4</code><span>Local video file</span>
+        </div>
+        <div class="d-flex gap-2">
+          <code>rtsp://…</code><span>IP camera RTSP stream</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<!-- ── Edit modal ───────────────────────────────────────────────── -->
+<div class="modal fade" id="editCameraModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <form method="POST" id="edit-camera-form" action="">
+        <div class="modal-header">
+          <h6 class="modal-title"><i class="bi bi-pencil me-2"></i>Edit Camera</h6>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <div class="settings-field">
+            <label class="form-label">Name</label>
+            <input type="text" name="name" id="edit-cam-name" class="form-control" required />
+          </div>
+          <div class="settings-field">
+            <label class="form-label">Source</label>
+            <input type="text" name="source" id="edit-cam-source" class="form-control" required />
+          </div>
+          <div class="settings-field" style="margin-bottom:0">
+            <label class="form-label">Location</label>
+            <input type="text" name="location_label" id="edit-cam-location" class="form-control"
+                   placeholder="Optional" />
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="submit" class="btn btn-sm btn-outline-info">
+            <i class="bi bi-check2 me-1"></i>Save Changes
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">
+            Cancel
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  document.getElementById('editCameraModal').addEventListener('show.bs.modal', function(e) {
+    const btn = e.relatedTarget;
+    document.getElementById('edit-camera-form').action = `/cameras/${btn.dataset.camId}/edit`;
+    document.getElementById('edit-cam-name').value     = btn.dataset.camName;
+    document.getElementById('edit-cam-source').value   = btn.dataset.camSource;
+    document.getElementById('edit-cam-location').value = btn.dataset.camLocation;
+  });
+</script>
+{% endblock %}

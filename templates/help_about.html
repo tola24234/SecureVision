@@ -1,0 +1,132 @@
+{% extends "base.html" %}
+{% block title %}Help & About — SecureVision{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <h4><i class="bi bi-question-circle-fill text-info me-2"></i>Help &amp; About</h4>
+</div>
+
+<div class="row g-3">
+
+  <!-- Quick start -->
+  <div class="col-lg-8">
+    <div class="sv-card mb-3">
+      <div class="sv-card-header"><span><i class="bi bi-rocket-takeoff me-2"></i>Quick Start</span></div>
+      <div class="sv-card-body small">
+        <ol class="ps-3" style="line-height:2.1">
+          <li>Go to <a href="{{ url_for('cameras') }}">Camera Management</a> and add a camera (use <code>0</code> for a laptop webcam).</li>
+          <li>Go to <strong>Restricted Zones</strong> for that camera — click <em>Load Camera Frame</em>, draw a polygon over the area you want to monitor, and save it.</li>
+          <li>Return to the <a href="{{ url_for('dashboard') }}">Dashboard</a> and press <strong>Start</strong> next to the camera.</li>
+          <li>When a person's foot point enters the polygon, an alert is generated automatically.</li>
+          <li>Review alerts on the <a href="{{ url_for('alerts_notifications') }}">Alerts</a> page or in the <a href="{{ url_for('events') }}">Event History</a>.</li>
+          <li>Press <strong>Record</strong> to save a manual video clip, or let event recordings trigger automatically.</li>
+          <li>Play and download clips from the <a href="{{ url_for('recordings') }}">Recordings</a> page.</li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="sv-card mb-3">
+      <div class="sv-card-header"><span><i class="bi bi-keyboard me-2"></i>Keyboard Shortcuts</span></div>
+      <div class="sv-card-body small">
+        <table class="table table-dark small mb-0">
+          <tbody>
+            <tr><td><kbd>Ctrl</kbd>+<kbd>K</kbd></td><td class="text-secondary">Focus the global search</td></tr>
+            <tr><td><kbd>Space</kbd></td><td class="text-secondary">Play / pause video (on playback page)</td></tr>
+            <tr><td><kbd>←</kbd> / <kbd>→</kbd></td><td class="text-secondary">Seek ±5 seconds (on playback page)</td></tr>
+            <tr><td><kbd>F</kbd></td><td class="text-secondary">Toggle fullscreen (on playback page)</td></tr>
+            <tr><td><kbd>M</kbd></td><td class="text-secondary">Mute / unmute (on playback page)</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="sv-card">
+      <div class="sv-card-header"><span><i class="bi bi-layers me-2"></i>System Architecture</span></div>
+      <div class="sv-card-body small text-secondary" style="line-height:1.9">
+        <div class="row g-2">
+          <div class="col-sm-6">
+            <strong class="text-light">Backend</strong>
+            <ul class="ps-3 mt-1">
+              <li>Python 3.12 + Flask 3</li>
+              <li>SQLAlchemy + SQLite</li>
+              <li>OpenCV VideoCapture (single instance per camera)</li>
+              <li>Ultralytics YOLO11n — COCO person detection</li>
+              <li>MOG2 background subtraction for motion</li>
+              <li>Per-camera daemon threads</li>
+            </ul>
+          </div>
+          <div class="col-sm-6">
+            <strong class="text-light">Frontend</strong>
+            <ul class="ps-3 mt-1">
+              <li>Bootstrap 5.3 + Bootstrap Icons</li>
+              <li>MJPEG live streaming</li>
+              <li>Canvas polygon zone editor</li>
+              <li>Chart.js for analytics</li>
+              <li>Polled REST APIs (/api/stats, /api/alerts)</li>
+              <li>Collapsible sidebar navigation</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- About + Links -->
+  <div class="col-lg-4">
+    <div class="sv-card mb-3">
+      <div class="sv-card-header"><span><i class="bi bi-info-circle me-2"></i>About</span></div>
+      <div class="sv-card-body small">
+        <div class="text-center mb-3">
+          <div style="width:60px;height:60px;background:#dc3545;border-radius:14px;display:flex;align-items:center;justify-content:center;font-size:1.8rem;margin:0 auto">
+            <i class="bi bi-shield-shaded text-white"></i>
+          </div>
+          <div class="mt-2 fw-bold">SecureVision</div>
+          <div class="text-secondary" style="font-size:0.72rem">Intelligent Security Monitoring System</div>
+        </div>
+        <dl class="row small mb-0">
+          <dt class="col-5 text-secondary">Course</dt>
+          <dd class="col-7">Computer Vision &amp; Image Processing</dd>
+          <dt class="col-5 text-secondary">University</dt>
+          <dd class="col-7">Haramaya University</dd>
+          <dt class="col-5 text-secondary">Year</dt>
+          <dd class="col-7">2026</dd>
+        </dl>
+      </div>
+    </div>
+
+    <div class="sv-card mb-3">
+      <div class="sv-card-header"><span><i class="bi bi-book me-2"></i>Documentation</span></div>
+      <div class="sv-card-body small">
+        <div class="d-grid gap-2">
+          <a href="https://docs.ultralytics.com/" target="_blank" rel="noopener" class="btn btn-xs btn-outline-secondary text-start">
+            <i class="bi bi-box-arrow-up-right me-2"></i>Ultralytics YOLO
+          </a>
+          <a href="https://docs.opencv.org/" target="_blank" rel="noopener" class="btn btn-xs btn-outline-secondary text-start">
+            <i class="bi bi-box-arrow-up-right me-2"></i>OpenCV Documentation
+          </a>
+          <a href="https://flask.palletsprojects.com/" target="_blank" rel="noopener" class="btn btn-xs btn-outline-secondary text-start">
+            <i class="bi bi-box-arrow-up-right me-2"></i>Flask Documentation
+          </a>
+          <a href="https://docs.sqlalchemy.org/" target="_blank" rel="noopener" class="btn btn-xs btn-outline-secondary text-start">
+            <i class="bi bi-box-arrow-up-right me-2"></i>SQLAlchemy Documentation
+          </a>
+        </div>
+      </div>
+    </div>
+
+    <div class="sv-card">
+      <div class="sv-card-header"><span><i class="bi bi-shield-check me-2"></i>Privacy Notes</span></div>
+      <div class="sv-card-body small text-secondary">
+        <ul class="ps-3 mb-0" style="line-height:1.8">
+          <li>No facial recognition is implemented.</li>
+          <li>System records observable events only.</li>
+          <li>All alerts require human review.</li>
+          <li>Use only authorized cameras and footage.</li>
+          <li>Apply a retention policy in Settings.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+</div>
+{% endblock %}
