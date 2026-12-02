@@ -2,9 +2,6 @@
 
 A Python-based security monitoring application using Computer Vision and Deep Learning to analyze live video, detect people, monitor restricted areas, and alert operators automatically.
 
-**Course:** Computer Vision and Image Processing — Haramaya University, College of Computing and Informatics  
-**Academic Year:** 2026
-
 ---
 
 ## Features
