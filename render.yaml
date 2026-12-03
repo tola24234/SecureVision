@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: securevision
+    env: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: >
+      gunicorn
+      --workers 1
+      --threads 4
+      --worker-class gthread
+      --bind 0.0.0.0:$PORT
+      --timeout 120
+      --keep-alive 5
+      --log-level info
+      "app:app"
+    envVars:
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        value: sqlite:///security_monitoring.db
+      - key: YOLO_MODEL_PATH
+        value: yolo11n.pt
+      - key: DEFAULT_CONFIDENCE
+        value: "0.45"
+      - key: DEFAULT_FPS_LIMIT
+        value: "15"
+      - key: ALERT_COOLDOWN_SECONDS
+        value: "10"
+      - key: PYTHON_VERSION
+        value: "3.11.0"
+    healthCheckPath: /

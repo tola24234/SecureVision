@@ -63,14 +63,14 @@ tr.cam-disabled td:first-child::before {
       {% if cameras %}
 
       <!-- ── Desktop / tablet table ──────────────────────────── -->
-      <div class="cam-table-wrap">
-        <table class="table table-hover mb-0" id="cameras-table">
+      <div class="cam-table-wrap table-responsive-wrapper">
+        <table class="table table-hover mb-0 hide-on-mobile" id="cameras-table">
           <thead>
             <tr>
               <th style="min-width:160px">Camera</th>
               <th style="min-width:90px">Source</th>
               <th style="min-width:110px">Location</th>
-              <th style="min-width:90px">DB&nbsp;Status</th>
+              <th style="min-width:90px" class="hide-mobile">DB&nbsp;Status</th>
               <th style="min-width:80px">Monitor</th>
               <th style="min-width:170px">Actions</th>
             </tr>
@@ -106,7 +106,7 @@ tr.cam-disabled td:first-child::before {
               </td>
 
               <!-- DB enabled/disabled -->
-              <td>
+              <td class="hide-mobile">
                 <span class="badge {% if cam.enabled %}bg-success{% else %}bg-secondary{% endif %}">
                   {{ 'Enabled' if cam.enabled else 'Disabled' }}
                 </span>
@@ -121,7 +121,7 @@ tr.cam-disabled td:first-child::before {
 
               <!-- Actions -->
               <td class="cam-actions-cell">
-                <div class="d-flex gap-1 align-items-center">
+                <div class="d-flex gap-1 align-items-center flex-wrap">
                   <a href="{{ url_for('zones', camera_id=cam.id) }}"
                      class="btn btn-xs btn-outline-warning" title="Manage zones">
                     <i class="bi bi-pentagon"></i>
@@ -142,7 +142,8 @@ tr.cam-disabled td:first-child::before {
                   <!-- Delete — always present, always correct cam.id -->
                   <form method="POST"
                         action="{{ url_for('delete_camera', camera_id=cam.id) }}"
-                        onsubmit="return confirmDelete('{{ cam.name|e }}', {{ cam.id }})">
+                        onsubmit="return confirmDelete('{{ cam.name|e }}', {{ cam.id }})"
+                        style="display: inline;">
                     <button type="submit"
                             class="btn btn-xs btn-outline-danger btn-icon"
                             title="Delete camera {{ cam.name }}">
@@ -158,13 +159,14 @@ tr.cam-disabled td:first-child::before {
       </div>
 
       <!-- ── Mobile card list (< 576px) ──────────────────────── -->
-      <div class="d-sm-none">
+      <div class="mobile-card-list">
         {% for cam in cameras %}
         {% set svc_st = service_status.get(cam.id, 'stopped') %}
         <div class="camera-row {% if not cam.enabled %}cam-disabled{% endif %}"
-             id="cam-card-{{ cam.id }}">
+             id="cam-card-{{ cam.id }}"
+             style="border-bottom: 1px solid rgba(255,255,255,0.05);">
           <div class="camera-icon">
-            <i class="bi bi-camera-video-fill"></i>
+            <i class="bi bi-camera-video{% if not cam.enabled %}-off{% endif %}-fill"></i>
           </div>
           <div class="camera-info" style="min-width:0">
             <div class="camera-name text-truncate">{{ cam.name }}</div>
@@ -183,20 +185,22 @@ tr.cam-disabled td:first-child::before {
           </div>
           <div class="d-flex flex-column gap-1 flex-shrink-0">
             <a href="{{ url_for('zones', camera_id=cam.id) }}"
-               class="btn btn-xs btn-outline-warning">
+               class="btn btn-xs btn-outline-warning" title="Zones">
               <i class="bi bi-pentagon"></i>
             </a>
             <button class="btn btn-xs btn-outline-info btn-icon"
                     data-bs-toggle="modal" data-bs-target="#editCameraModal"
                     data-cam-id="{{ cam.id }}" data-cam-name="{{ cam.name }}"
                     data-cam-source="{{ cam.source }}"
-                    data-cam-location="{{ cam.location_label or '' }}">
+                    data-cam-location="{{ cam.location_label or '' }}"
+                    title="Edit">
               <i class="bi bi-pencil"></i>
             </button>
             <form method="POST"
                   action="{{ url_for('delete_camera', camera_id=cam.id) }}"
-                  onsubmit="return confirmDelete('{{ cam.name|e }}', {{ cam.id }})">
-              <button type="submit" class="btn btn-xs btn-outline-danger btn-icon">
+                  onsubmit="return confirmDelete('{{ cam.name|e }}', {{ cam.id }})"
+                  style="display: inline;">
+              <button type="submit" class="btn btn-xs btn-outline-danger btn-icon" title="Delete">
                 <i class="bi bi-trash"></i>
               </button>
             </form>

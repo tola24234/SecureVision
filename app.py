@@ -493,6 +493,86 @@ def video_stream(camera_id: int):
 
 
 # ---------------------------------------------------------------------------
+# Browser camera frame upload
+# ---------------------------------------------------------------------------
+
+@app.route("/cameras/<int:camera_id>/upload_frame", methods=["POST"])
+@login_required
+def upload_browser_frame(camera_id: int):
+    """
+    Receive a frame from the browser's camera via getUserMedia.
+    Process it through the detection pipeline and return detection results.
+    
+    This enables client-side camera access instead of only server-side cameras.
+    """
+    try:
+        # Check if camera exists
+        cam = get_camera(camera_id)
+        if not cam:
+            return jsonify({"error": "Camera not found"}), 404
+
+        # Get uploaded frame
+        if 'frame' not in request.files:
+            return jsonify({"error": "No frame uploaded"}), 400
+
+        file = request.files['frame']
+        if not file or file.filename == '':
+            return jsonify({"error": "Invalid frame"}), 400
+
+        # Read frame data
+        frame_bytes = file.read()
+        if not frame_bytes:
+            return jsonify({"error": "Empty frame"}), 400
+
+        # Decode JPEG to OpenCV format
+        nparr = np.frombuffer(frame_bytes, np.uint8)
+        frame = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+        
+        if frame is None or frame.size == 0:
+            return jsonify({"error": "Failed to decode frame"}), 400
+
+        # Resize frame to standard processing size
+        frame_resized = resize_frame(frame, target_width=640)
+
+        # Run detection
+        detections = detector.detect(frame_resized)
+        person_count = len(detections)
+
+        # Draw detections (optional - for display purposes)
+        annotated_frame = detector.draw_detections(frame_resized, detections)
+
+        # Encode to JPEG for streaming display
+        jpeg_encoded = encode_jpeg(annotated_frame, quality=Config.STREAM_JPEG_QUALITY)
+
+        # Store the latest frame for MJPEG streaming
+        # Create a temporary service-like object if needed, or store directly
+        svc = _services.get(camera_id)
+        if svc:
+            # Update the service's latest JPEG
+            svc._set_jpeg(jpeg_encoded)
+            # Update stats
+            svc._frame_count += 1
+            svc._person_count = person_count
+
+        # Return detection results
+        return jsonify({
+            "success": True,
+            "camera_id": camera_id,
+            "detections": {
+                "person_count": person_count,
+                "motion_active": False,  # Motion detection would need separate implementation
+                "frame_number": int(request.form.get('frame_number', 0)),
+                "timestamp": int(request.form.get('timestamp', 0)),
+            },
+            "processed": True,
+        })
+
+    except Exception as exc:
+        logger.error("Browser frame upload error for camera %d: %s", camera_id, exc, exc_info=True)
+        return jsonify({"error": str(exc)}), 500
+
+
+# ---------------------------------------------------------------------------
 # Zone routes
 # ---------------------------------------------------------------------------
 

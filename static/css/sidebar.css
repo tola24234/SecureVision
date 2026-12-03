@@ -42,7 +42,7 @@ body {
 /* ── Sidebar ─────────────────────────────────────────────────────── */
 #sidebar {
   width: var(--sb-width);
-  min-height: 100vh;
+  height: 100vh; /* Changed from min-height to height for proper constraint */
   background: var(--sb-bg);
   border-right: 1px solid var(--sb-border);
   display: flex;
@@ -52,7 +52,7 @@ body {
   left: 0;
   z-index: 1040;
   transition: width var(--transition);
-  overflow: hidden;
+  overflow: hidden; /* Ensure no overflow from sidebar itself */
 }
 #sidebar.collapsed { width: var(--sb-collapsed); }
 
@@ -105,6 +105,7 @@ body {
   overflow-y: auto;
   overflow-x: hidden;
   padding: 10px 0;
+  min-height: 0; /* Allow flex item to shrink below content size */
   scrollbar-width: thin;
   scrollbar-color: #333 transparent;
 }
@@ -624,34 +625,55 @@ body {
   display: none;
   position: fixed;
   inset: 0;
-  background: rgba(0,0,0,0.6);
+  background: rgba(0,0,0,0.65);
   z-index: 1035;
+  transition: opacity 0.22s ease;
 }
 
-@media (max-width: 768px) {
+@media (max-width: 991px) {
   #sidebar {
     left: calc(0px - var(--sb-width));
     width: var(--sb-width) !important;
+    height: 100vh; /* Ensure full viewport height on mobile too */
     box-shadow: none;
     transition: left var(--transition), box-shadow var(--transition);
+    z-index: 1050;
   }
   #sidebar.mobile-open {
     left: 0;
-    box-shadow: 4px 0 32px rgba(0,0,0,0.7);
+    box-shadow: 4px 0 32px rgba(0,0,0,0.75);
   }
   #sb-overlay.visible { display: block; }
   #main-wrapper { margin-left: 0 !important; }
   #topbar { left: 0 !important; }
-  #global-search { width: 120px; }
-  #global-search:focus { width: 160px; }
+}
+
+@media (max-width: 768px) {
+  #global-search { width: 140px; }
+  #global-search:focus { width: 180px; }
   .sys-status { display: none; }
   #topbar { gap: 8px; padding: 0 12px; }
   #page-content { padding: 12px; }
 }
 
-@media (max-width: 480px) {
+@media (max-width: 575px) {
   #global-search-wrap { display: none; }
   .tb-user-btn span { display: none; }
   .tb-user-btn .bi-chevron-down { display: none; }
   #topbar-title { font-size: 0.88rem; }
+  #topbar { padding: 0 10px; gap: 6px; }
+  
+  /* More compact topbar on tiny screens */
+  .tb-btn {
+    width: 30px;
+    height: 30px;
+    font-size: 0.85rem;
+  }
+}
+
+@media (max-width: 400px) {
+  #topbar-title { 
+    max-width: 120px;
+    font-size: 0.82rem;
+  }
 }

@@ -676,10 +676,36 @@ a:hover { color: #bfdbfe; }
   transition: background 0.25s;
 }
 
+/* ── Table responsive wrapper ────────────────────────────────────── */
+.table-responsive-wrapper {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.table-responsive-wrapper .table {
+  min-width: 640px;
+}
+
+/* ── Mobile cards (table alternative) ────────────────────────────── */
+.mobile-card-list {
+  display: none;
+}
+
 /* ── Responsive helpers ──────────────────────────────────────────── */
+@media (max-width: 1199px) {
+  #page-content { padding: 18px; }
+}
+
 @media (max-width: 991px) {
   #page-content { padding: 16px; }
   .sv-stat-val  { font-size: 1.5rem; }
+  
+  /* Stack page header elements on tablet */
+  .page-header {
+    flex-direction: column;
+    align-items: flex-start !important;
+    gap: 12px;
+  }
 }
 
 @media (max-width: 767px) {
@@ -688,17 +714,67 @@ a:hover { color: #bfdbfe; }
   .sv-stat-card    { padding: 12px 14px; gap: 10px; }
   .sv-stat-val     { font-size: 1.3rem; }
   .sv-stat-icon    { width: 40px; height: 40px; font-size: 1.1rem; }
-  .table th, .table td { padding: 8px 10px; }
+  .table th, .table td { padding: 8px 10px; font-size: 0.8rem; }
   .btn-xs          { padding: 3px 8px !important; font-size: 0.72rem !important; }
 
   /* Hide less critical table columns on small screens */
   .hide-mobile { display: none !important; }
+  
+  /* Adjust modal sizing */
+  .modal-dialog { margin: 0.5rem; }
+  .modal-content { border-radius: var(--r-md) !important; }
+  
+  /* Stack form rows */
+  .row.g-3 { --bs-gutter-x: 0.75rem; }
+  .row.g-3 > * { margin-bottom: 0.75rem; }
+  
+  /* Camera stream cards */
+  .sv-card-header { font-size: 0.82rem; padding: 11px 16px; }
 }
 
-@media (max-width: 480px) {
+@media (max-width: 575px) {
+  .mobile-card-list { display: block; }
+  .hide-on-mobile { display: none !important; }
+  
+  .page-header h4, .page-header h5 { font-size: 1rem; }
   .sv-stat-label   { font-size: 0.65rem; }
   .filter-bar      { padding: 12px; }
   .settings-section-body { padding: 14px; }
+  
+  /* Button groups stack vertically where appropriate */
+  .page-header .d-flex.gap-2 .btn { font-size: 0.78rem; padding: 4px 10px; }
+  
+  /* Stat cards single column */
+  .sv-stat-card { font-size: 0.85rem; }
+  
+  /* Compact camera controls */
+  .sv-card-header .d-flex.gap-1 { 
+    flex-wrap: wrap !important;
+    gap: 3px !important;
+  }
+}
+
+@media (max-width: 480px) {
+  #page-content { padding: 10px; }
+  .modal-dialog { margin: 0.25rem; }
+  
+  /* Extra compact forms */
+  .form-control, .form-select {
+    font-size: 0.85rem;
+    padding: 7px 10px;
+  }
+  
+  /* Camera cards even more compact */
+  .sv-card-header {
+    padding: 10px 14px;
+    font-size: 0.8rem;
+    flex-wrap: wrap;
+  }
+  
+  /* Buttons wrap better */
+  .sv-card-header > div {
+    flex-wrap: wrap;
+  }
 }
 
 /* ── Toast notifications ─────────────────────────────────────────── */

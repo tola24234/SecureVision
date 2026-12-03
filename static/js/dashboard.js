@@ -1,6 +1,8 @@
 /**
  * dashboard.js — camera stream control, recording control,
  *                live stat polling, and alert panel.
+ *                
+ *                NOW WITH BROWSER CAMERA SUPPORT via getUserMedia
  *
  * On page load:
  *  1. /api/cameras/status  → restore running cameras + recording badges
@@ -8,6 +10,10 @@
  *  3. /api/alerts          → populate the alert panel immediately
  *
  * Then poll all three on intervals.
+ * 
+ * Camera modes:
+ *  - 'server': Traditional cv2.VideoCapture on backend (source = webcam index, file, RTSP)
+ *  - 'browser': Client-side getUserMedia (source = 'browser')
  */
 
 'use strict';
@@ -16,18 +22,30 @@ const STATS_INTERVAL_MS  = 4000;
 const ALERTS_INTERVAL_MS = 4000;
 const STATUS_INTERVAL_MS = 3000;
 
+// Store active browser camera instances
+const browserCameras = {};
+
 /* ── Camera monitoring start / stop ─────────────────────────────── */
 
 function startCamera(cameraId) {
   const btn = document.getElementById(`btn-start-${cameraId}`);
   if (btn) { btn.disabled = true; btn.innerHTML = '<i class="bi bi-hourglass-split"></i>'; }
 
+  // Determine camera mode: check if source is 'browser'
+  // For now, we'll start with server mode by default
+  // Later, we can add UI toggle or detect based on camera source
+  
   fetch(`/cameras/${cameraId}/start`, { method: 'POST' })
     .then(r => r.json())
     .then(data => {
       if (data.error) {
-        showToast('error', data.error);
-        if (btn) { btn.disabled = false; btn.innerHTML = '<i class="bi bi-play-fill"></i> Start'; }
+        // Server camera failed - try browser camera as fallback
+        if (BrowserCamera && BrowserCamera.isSupported()) {
+          startBrowserCamera(cameraId);
+        } else {
+          showToast('error', data.error);
+          if (btn) { btn.disabled = false; btn.innerHTML = '<i class="bi bi-play-fill"></i><span class="d-none d-sm-inline ms-1">Start</span>'; }
+        }
         return;
       }
       if (data.status === 'started' || data.status === 'already_running') {
@@ -37,14 +55,88 @@ function startCamera(cameraId) {
     })
     .catch(err => {
       console.error('Start camera error:', err);
-      if (btn) { btn.disabled = false; btn.innerHTML = '<i class="bi bi-play-fill"></i> Start'; }
+      // Try browser camera as fallback
+      if (BrowserCamera && BrowserCamera.isSupported()) {
+        startBrowserCamera(cameraId);
+      } else {
+        if (btn) { btn.disabled = false; btn.innerHTML = '<i class="bi bi-play-fill"></i><span class="d-none d-sm-inline ms-1">Start</span>'; }
+      }
     });
+}
+
+async function startBrowserCamera(cameraId) {
+  try {
+    console.log(`Starting browser camera for camera ${cameraId}...`);
+    
+    const camera = new BrowserCamera(cameraId, {
+      frameRate: 10,
+      frameWidth: 640,
+      frameHeight: 480,
+      facingMode: 'user' // 'user' = front camera, 'environment' = back camera
+    });
+
+    const result = await camera.start();
+    
+    if (!result.success) {
+      showToast('error', result.error || 'Failed to start browser camera');
+      const btn = document.getElementById(`btn-start-${cameraId}`);
+      if (btn) { 
+        btn.disabled = false; 
+        btn.innerHTML = '<i class="bi bi-play-fill"></i><span class="d-none d-sm-inline ms-1">Start</span>'; 
+      }
+      return;
+    }
+
+    // Store camera instance
+    browserCameras[cameraId] = camera;
+
+    // Replace stream placeholder with video element
+    const streamImg = document.getElementById(`stream-${cameraId}`);
+    const placeholder = document.getElementById(`placeholder-${cameraId}`);
+    const container = streamImg ? streamImg.parentElement : null;
+
+    if (container && result.videoElement) {
+      // Hide placeholder and stream img
+      if (streamImg) streamImg.style.display = 'none';
+      if (placeholder) placeholder.style.display = 'none';
+
+      // Style video element to match stream img
+      result.videoElement.id = `browser-video-${cameraId}`;
+      result.videoElement.className = 'img-fluid w-100';
+      result.videoElement.style.maxHeight = '360px';
+      result.videoElement.style.objectFit = 'contain';
+      result.videoElement.style.display = 'block';
+
+      // Insert video element
+      container.insertBefore(result.videoElement, streamImg);
+    }
+
+    setRunning(cameraId, true);
+    showToast('success', 'Browser camera started');
+
+  } catch (error) {
+    console.error('Browser camera start error:', error);
+    showToast('error', 'Browser camera error: ' + error.message);
+  }
 }
 
 function stopCamera(cameraId) {
   const btn = document.getElementById(`btn-stop-${cameraId}`);
   if (btn) btn.disabled = true;
 
+  // Stop browser camera if active
+  if (browserCameras[cameraId]) {
+    browserCameras[cameraId].stop();
+    delete browserCameras[cameraId];
+    
+    // Remove browser video element
+    const browserVideo = document.getElementById(`browser-video-${cameraId}`);
+    if (browserVideo) {
+      browserVideo.remove();
+    }
+  }
+
+  // Stop server camera
   fetch(`/cameras/${cameraId}/stop`, { method: 'POST' })
     .then(r => r.json())
     .then(() => {
