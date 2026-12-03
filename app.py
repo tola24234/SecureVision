@@ -91,6 +91,81 @@ _services: dict[int, MonitoringService] = {}
 
 
 # ---------------------------------------------------------------------------
+# BrowserCameraSession — lightweight session for browser-only cameras
+# ---------------------------------------------------------------------------
+
+class BrowserCameraSession:
+    """
+    A minimal session for cameras accessed via browser getUserMedia.
+    
+    Unlike MonitoringService (which requires cv2.VideoCapture), this session
+    just stores the latest annotated JPEG received from /upload_frame and
+    exposes the same interface as MonitoringService so it can be stored in
+    _services and served via /stream/<id>.
+    
+    This enables the live camera to work on Render (which has no physical webcam).
+    """
+
+    def __init__(self, camera_id: int, camera_name: str) -> None:
+        self.camera_id = camera_id
+        self.camera_name = camera_name
+        
+        import threading
+        self._lock = threading.Lock()
+        self._latest_jpeg: bytes | None = None
+        
+        # State visible to the API
+        self._status: str = "running"
+        self._frame_count: int = 0
+        self._person_count: int = 0
+        self._motion_active: bool = False
+        self._is_running: bool = True
+
+    # Interface compatibility with MonitoringService
+    @property
+    def is_running(self) -> bool:
+        return self._is_running
+
+    @property
+    def status(self) -> str:
+        return self._status
+
+    @property
+    def frame_count(self) -> int:
+        return self._frame_count
+
+    @property
+    def person_count(self) -> int:
+        return self._person_count
+
+    @property
+    def motion_active(self) -> bool:
+        return self._motion_active
+    
+    @property
+    def is_recording(self) -> bool:
+        # Browser sessions do not support recording yet
+        return False
+    
+    @property
+    def recording_elapsed(self) -> float:
+        return 0.0
+
+    def get_jpeg(self) -> bytes | None:
+        with self._lock:
+            return self._latest_jpeg
+
+    def _set_jpeg(self, data: bytes) -> None:
+        with self._lock:
+            self._latest_jpeg = data
+
+    def stop(self) -> None:
+        self._is_running = False
+        self._status = "stopped"
+        logger.info("BrowserCameraSession stopped for camera %d.", self.camera_id)
+
+
+# ---------------------------------------------------------------------------
 # Auth helpers
 # ---------------------------------------------------------------------------
 
@@ -220,6 +295,8 @@ def api_alerts():
 def api_cameras_status():
     result = {}
     for cam_id, svc in _services.items():
+        # BrowserCameraSession has no recorder; fall back to None
+        recording_id = getattr(getattr(svc, "recorder", None), "recording_id", None)
         result[str(cam_id)] = {
             "status": svc.status,
             "is_running": svc.is_running,
@@ -228,7 +305,7 @@ def api_cameras_status():
             "motion_active": svc.motion_active,
             "is_recording": svc.is_recording,
             "recording_elapsed": round(svc.recording_elapsed, 1),
-            "recording_id": svc.recorder.recording_id,
+            "recording_id": recording_id,
         }
     return jsonify(result)
 
@@ -445,6 +522,35 @@ def stop_camera(camera_id: int):
         svc.stop()
         del _services[camera_id]
     return jsonify({"status": "stopped"})
+
+
+@app.route("/cameras/<int:camera_id>/start_browser", methods=["POST"])
+@login_required
+def start_browser_camera(camera_id: int):
+    """
+    Register a BrowserCameraSession for a camera without opening VideoCapture.
+    
+    Called by dashboard.js when the client detects it is running in a secure
+    context (HTTPS / Render) and should capture frames via getUserMedia rather
+    than a physical webcam attached to the server.
+    """
+    cam = get_camera(camera_id)
+    if not cam:
+        return jsonify({"error": "Camera not found"}), 404
+
+    # Reuse existing session if already running
+    svc = _services.get(camera_id)
+    if svc and svc.is_running:
+        if isinstance(svc, BrowserCameraSession):
+            return jsonify({"status": "already_running", "mode": "browser"})
+        # A MonitoringService is already running — stop it first
+        svc.stop()
+        del _services[camera_id]
+
+    session_obj = BrowserCameraSession(camera_id=camera_id, camera_name=cam.name)
+    _services[camera_id] = session_obj
+    logger.info("BrowserCameraSession created for camera %d ('%s').", camera_id, cam.name)
+    return jsonify({"status": "started", "mode": "browser"})
 
 
 @app.route("/cameras/<int:camera_id>/status")

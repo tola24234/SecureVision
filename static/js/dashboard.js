@@ -27,14 +27,36 @@ const browserCameras = {};
 
 /* ── Camera monitoring start / stop ─────────────────────────────── */
 
+/**
+ * Detect if we should use browser camera mode (Render / HTTPS production)
+ * vs server camera mode (localhost development).
+ */
+function shouldUseBrowserCamera() {
+  const isHttps = window.location.protocol === 'https:';
+  const isLocalhost = window.location.hostname === 'localhost' || 
+                      window.location.hostname === '127.0.0.1' ||
+                      window.location.hostname === '[::1]';
+  
+  // On Render (HTTPS + not localhost), use browser camera
+  // On localhost (HTTP or HTTPS), use server camera (cv2.VideoCapture)
+  return isHttps && !isLocalhost;
+}
+
 function startCamera(cameraId) {
   const btn = document.getElementById(`btn-start-${cameraId}`);
   if (btn) { btn.disabled = true; btn.innerHTML = '<i class="bi bi-hourglass-split"></i>'; }
 
-  // Determine camera mode: check if source is 'browser'
-  // For now, we'll start with server mode by default
-  // Later, we can add UI toggle or detect based on camera source
-  
+  // Choose mode based on deployment context
+  if (shouldUseBrowserCamera()) {
+    // Production (Render) — use browser camera via getUserMedia
+    startBrowserCamera(cameraId);
+  } else {
+    // Development (localhost) — try server camera (cv2.VideoCapture) with browser fallback
+    startServerCamera(cameraId);
+  }
+}
+
+function startServerCamera(cameraId) {
   fetch(`/cameras/${cameraId}/start`, { method: 'POST' })
     .then(r => r.json())
     .then(data => {
@@ -44,7 +66,11 @@ function startCamera(cameraId) {
           startBrowserCamera(cameraId);
         } else {
           showToast('error', data.error);
-          if (btn) { btn.disabled = false; btn.innerHTML = '<i class="bi bi-play-fill"></i><span class="d-none d-sm-inline ms-1">Start</span>'; }
+          const btn = document.getElementById(`btn-start-${cameraId}`);
+          if (btn) { 
+            btn.disabled = false; 
+            btn.innerHTML = '<i class="bi bi-play-fill"></i><span class="d-none d-sm-inline ms-1">Start</span>'; 
+          }
         }
         return;
       }
@@ -54,12 +80,16 @@ function startCamera(cameraId) {
       }
     })
     .catch(err => {
-      console.error('Start camera error:', err);
+      console.error('Start server camera error:', err);
       // Try browser camera as fallback
       if (BrowserCamera && BrowserCamera.isSupported()) {
         startBrowserCamera(cameraId);
       } else {
-        if (btn) { btn.disabled = false; btn.innerHTML = '<i class="bi bi-play-fill"></i><span class="d-none d-sm-inline ms-1">Start</span>'; }
+        const btn = document.getElementById(`btn-start-${cameraId}`);
+        if (btn) { 
+          btn.disabled = false; 
+          btn.innerHTML = '<i class="bi bi-play-fill"></i><span class="d-none d-sm-inline ms-1">Start</span>'; 
+        }
       }
     });
 }
@@ -68,6 +98,23 @@ async function startBrowserCamera(cameraId) {
   try {
     console.log(`Starting browser camera for camera ${cameraId}...`);
     
+    // 1. Register browser camera session on backend
+    const sessionResponse = await fetch(`/cameras/${cameraId}/start_browser`, { 
+      method: 'POST' 
+    });
+    const sessionData = await sessionResponse.json();
+    
+    if (!sessionResponse.ok || sessionData.error) {
+      showToast('error', sessionData.error || 'Failed to start browser camera session');
+      const btn = document.getElementById(`btn-start-${cameraId}`);
+      if (btn) { 
+        btn.disabled = false; 
+        btn.innerHTML = '<i class="bi bi-play-fill"></i><span class="d-none d-sm-inline ms-1">Start</span>'; 
+      }
+      return;
+    }
+    
+    // 2. Start browser camera capture
     const camera = new BrowserCamera(cameraId, {
       frameRate: 10,
       frameWidth: 640,
@@ -78,7 +125,7 @@ async function startBrowserCamera(cameraId) {
     const result = await camera.start();
     
     if (!result.success) {
-      showToast('error', result.error || 'Failed to start browser camera');
+      showToast('error', result.error || 'Failed to access browser camera');
       const btn = document.getElementById(`btn-start-${cameraId}`);
       if (btn) { 
         btn.disabled = false; 
@@ -90,33 +137,21 @@ async function startBrowserCamera(cameraId) {
     // Store camera instance
     browserCameras[cameraId] = camera;
 
-    // Replace stream placeholder with video element
-    const streamImg = document.getElementById(`stream-${cameraId}`);
-    const placeholder = document.getElementById(`placeholder-${cameraId}`);
-    const container = streamImg ? streamImg.parentElement : null;
-
-    if (container && result.videoElement) {
-      // Hide placeholder and stream img
-      if (streamImg) streamImg.style.display = 'none';
-      if (placeholder) placeholder.style.display = 'none';
-
-      // Style video element to match stream img
-      result.videoElement.id = `browser-video-${cameraId}`;
-      result.videoElement.className = 'img-fluid w-100';
-      result.videoElement.style.maxHeight = '360px';
-      result.videoElement.style.objectFit = 'contain';
-      result.videoElement.style.display = 'block';
-
-      // Insert video element
-      container.insertBefore(result.videoElement, streamImg);
-    }
-
+    // 3. Attach MJPEG stream (shows processed frames with detections)
+    // The browser sends raw frames → backend processes → stores in session → MJPEG serves them
+    attachStream(cameraId);
+    
     setRunning(cameraId, true);
     showToast('success', 'Browser camera started');
 
   } catch (error) {
     console.error('Browser camera start error:', error);
     showToast('error', 'Browser camera error: ' + error.message);
+    const btn = document.getElementById(`btn-start-${cameraId}`);
+    if (btn) { 
+      btn.disabled = false; 
+      btn.innerHTML = '<i class="bi bi-play-fill"></i><span class="d-none d-sm-inline ms-1">Start</span>'; 
+    }
   }
 }
 
@@ -129,14 +164,14 @@ function stopCamera(cameraId) {
     browserCameras[cameraId].stop();
     delete browserCameras[cameraId];
     
-    // Remove browser video element
+    // Remove browser video element if present
     const browserVideo = document.getElementById(`browser-video-${cameraId}`);
     if (browserVideo) {
       browserVideo.remove();
     }
   }
 
-  // Stop server camera
+  // Stop server camera or browser session on backend
   fetch(`/cameras/${cameraId}/stop`, { method: 'POST' })
     .then(r => r.json())
     .then(() => {
