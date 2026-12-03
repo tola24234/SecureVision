@@ -53,6 +53,46 @@ class TestPersonDetectorLazy:
         results = det.detect(frame)
         assert results == []
 
+    def test_ensure_model_thread_safe(self):
+        """Two concurrent threads must not both trigger _load_model (double-load race)."""
+        from core.detector import PersonDetector
+        import threading
+
+        load_calls = []
+        load_barrier = threading.Barrier(2)
+
+        original_load = PersonDetector._load_model
+
+        def counting_load(self):
+            # Both threads arrive here; synchronise to maximise race exposure
+            try:
+                load_barrier.wait(timeout=2)
+            except threading.BrokenBarrierError:
+                pass
+            load_calls.append(1)
+            self._model = None          # simulate successful (but no actual YOLO)
+            self._model_loaded = True
+
+        det = PersonDetector.__new__(PersonDetector)
+        # Manually initialise to bypass __init__ side effects
+        det.confidence_threshold = 0.45
+        det._model = None
+        det._model_path = "yolo11n.pt"
+        det._model_loaded = False
+        import threading as _t
+        det._load_lock = _t.Lock()
+
+        PersonDetector._load_model = counting_load
+        try:
+            t1 = threading.Thread(target=det._ensure_model)
+            t2 = threading.Thread(target=det._ensure_model)
+            t1.start(); t2.start()
+            t1.join(); t2.join()
+            # Only one thread should have called _load_model
+            assert len(load_calls) == 1, f"Expected 1 load call, got {len(load_calls)}"
+        finally:
+            PersonDetector._load_model = original_load
+
 
 # ---------------------------------------------------------------------------
 # BrowserCameraSession lifecycle

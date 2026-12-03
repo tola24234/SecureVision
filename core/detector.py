@@ -15,6 +15,7 @@ Memory notes
 
 import logging
 import os
+import threading
 from dataclasses import dataclass
 from typing import List, Optional
 
@@ -89,6 +90,10 @@ class PersonDetector:
         # processes that may never actually run inference (e.g. Gunicorn
         # master process before forking).
         self._model_loaded = False
+        # Lock prevents two threads from both seeing _model_loaded=False
+        # and each triggering a full YOLO load simultaneously (race condition
+        # under gthread worker-class with --threads > 1).
+        self._load_lock = threading.Lock()
 
     # ------------------------------------------------------------------
     # Public API
@@ -162,10 +167,21 @@ class PersonDetector:
     # ------------------------------------------------------------------
 
     def _ensure_model(self) -> None:
-        """Load the YOLO model on first call.  Thread-safe via GIL for the flag check."""
+        """Load the YOLO model on first call.
+
+        Thread-safe: uses a double-checked lock so that under concurrent
+        requests (gthread worker-class with --threads 4) only one thread
+        ever calls _load_model(). Subsequent callers wait for the lock,
+        then see _model_loaded=True and return immediately.
+        """
         if self._model_loaded:
             return
-        self._load_model()
+        with self._load_lock:
+            # Second check inside the lock — another thread may have finished
+            # loading while we were waiting to acquire.
+            if self._model_loaded:
+                return
+            self._load_model()
 
     def _load_model(self) -> None:
         try:

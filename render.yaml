@@ -13,7 +13,6 @@ services:
       --timeout 120
       --keep-alive 5
       --log-level info
-      --preload
       "app:app"
     envVars:
       - key: SECRET_KEY
@@ -29,11 +28,12 @@ services:
       - key: ALERT_COOLDOWN_SECONDS
         value: "10"
       - key: PYTHON_VERSION
-        value: "3.11.0"
+        value: "3.11.9"
       # Force CPU inference — Render has no GPU.
       - key: YOLO_DEVICE
         value: "cpu"
-      # Smaller inference grid: saves ~40 % peak activation memory vs 640.
+      # Smaller inference grid: saves ~40% peak activation memory vs 640.
+      # Override locally with YOLO_IMGSZ=640 if higher accuracy is needed.
       - key: YOLO_IMGSZ
         value: "416"
     healthCheckPath: /
