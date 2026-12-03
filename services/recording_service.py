@@ -78,8 +78,10 @@ class RecordingService:
         self.RECORDINGS_DIR.mkdir(parents=True, exist_ok=True)
         self.THUMBNAILS_DIR.mkdir(parents=True, exist_ok=True)
 
-        # Ring buffer for pre-event frames  (maxlen = fps * pre_buffer_sec)
-        buf_size = max(1, int(self.fps * self.pre_buffer_sec))
+        # Ring buffer for pre-event frames  (maxlen = fps * pre_buffer_sec).
+        # Hard-cap at 60 frames so a high FPS limit can't balloon this buffer
+        # into hundreds of MB of numpy arrays.  60 frames at 15 fps = 4 s.
+        buf_size = min(60, max(1, int(self.fps * self.pre_buffer_sec)))
         self._pre_buffer: Deque[np.ndarray] = deque(maxlen=buf_size)
 
         # Active writer state

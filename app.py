@@ -162,6 +162,9 @@ class BrowserCameraSession:
     def stop(self) -> None:
         self._is_running = False
         self._status = "stopped"
+        # Release the held JPEG bytes so the GC can reclaim them promptly.
+        with self._lock:
+            self._latest_jpeg = None
         logger.info("BrowserCameraSession stopped for camera %d.", self.camera_id)
 
 
@@ -581,16 +584,20 @@ def video_stream(camera_id: int):
     import time as _time
 
     def generate():
-        while True:
-            svc = _services.get(camera_id)
-            if svc and svc.is_running:
-                jpeg = svc.get_jpeg()
-                if jpeg:
-                    yield (
-                        b"--frame\r\n"
-                        b"Content-Type: image/jpeg\r\n\r\n" + jpeg + b"\r\n"
-                    )
-            _time.sleep(0.04)
+        try:
+            while True:
+                svc = _services.get(camera_id)
+                if svc and svc.is_running:
+                    jpeg = svc.get_jpeg()
+                    if jpeg:
+                        yield (
+                            b"--frame\r\n"
+                            b"Content-Type: image/jpeg\r\n\r\n" + jpeg + b"\r\n"
+                        )
+                _time.sleep(0.04)
+        except GeneratorExit:
+            # Client disconnected — exit cleanly so Python can GC the closure.
+            pass
 
     return Response(
         generate(),

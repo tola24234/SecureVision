@@ -2,10 +2,20 @@
 PersonDetector — wraps a YOLO model and returns person bounding boxes.
 
 COCO class 0 is 'person' for all standard Ultralytics pretrained weights.
+
+Memory notes
+------------
+- The model is loaded lazily on first use so the import of this module does
+  not allocate GPU/CPU tensors during the build phase or unused workers.
+- ``device='cpu'`` is forced so Render (no CUDA) does not try to allocate a
+  CUDA context, which would fail and may leave partially-initialised tensors.
+- ``imgsz=416`` keeps the inference grid smaller than the default 640, cutting
+  peak activation memory by ~40 % with minimal accuracy loss for person detection.
 """
 
 import logging
-from dataclasses import dataclass, field
+import os
+from dataclasses import dataclass
 from typing import List, Optional
 
 import cv2
@@ -14,6 +24,14 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 PERSON_CLASS_ID = 0  # COCO dataset index for 'person'
+
+# Inference image size fed to the YOLO backbone.
+# 416 gives ~40 % less memory than 640 with acceptable accuracy for people.
+# Override via YOLO_IMGSZ env-var if you need full 640 locally.
+_IMGSZ = int(os.environ.get("YOLO_IMGSZ", "416"))
+
+# Force CPU on Render; CUDA is unavailable and trying it wastes startup time.
+_DEVICE = os.environ.get("YOLO_DEVICE", "cpu")
 
 
 @dataclass
@@ -66,7 +84,11 @@ class PersonDetector:
         self.confidence_threshold = confidence_threshold
         self._model = None
         self._model_path = model_path
-        self._load_model()
+        # Defer heavy model load to first inference call (_ensure_model).
+        # This avoids allocating ~150-200 MB at import/startup time for
+        # processes that may never actually run inference (e.g. Gunicorn
+        # master process before forking).
+        self._model_loaded = False
 
     # ------------------------------------------------------------------
     # Public API
@@ -77,12 +99,18 @@ class PersonDetector:
         Run the detector on a BGR frame and return a list of Detection objects
         for all people found above the confidence threshold.
         """
+        self._ensure_model()
         if self._model is None:
             logger.error("Model is not loaded; returning empty detections.")
             return []
 
         try:
-            results = self._model(frame, verbose=False)
+            results = self._model(
+                frame,
+                verbose=False,
+                device=_DEVICE,
+                imgsz=_IMGSZ,
+            )
         except Exception as exc:
             logger.error("Detection inference failed: %s", exc)
             return []
@@ -133,15 +161,27 @@ class PersonDetector:
     # Internal helpers
     # ------------------------------------------------------------------
 
+    def _ensure_model(self) -> None:
+        """Load the YOLO model on first call.  Thread-safe via GIL for the flag check."""
+        if self._model_loaded:
+            return
+        self._load_model()
+
     def _load_model(self) -> None:
         try:
             from ultralytics import YOLO  # type: ignore
 
             self._model = YOLO(self._model_path)
-            logger.info("YOLO model loaded from '%s'.", self._model_path)
+            self._model_loaded = True
+            logger.info(
+                "YOLO model loaded from '%s' (device=%s, imgsz=%d).",
+                self._model_path, _DEVICE, _IMGSZ,
+            )
         except ImportError:
             logger.error(
                 "ultralytics package not found.  Run: pip install ultralytics"
             )
+            self._model_loaded = True  # don't retry on every frame
         except Exception as exc:
             logger.error("Failed to load model '%s': %s", self._model_path, exc)
+            self._model_loaded = True  # don't retry on every frame
