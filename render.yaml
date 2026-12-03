@@ -27,13 +27,15 @@ services:
         value: "15"
       - key: ALERT_COOLDOWN_SECONDS
         value: "10"
+      # Python version is primarily controlled by .python-version in the
+      # project root, which Render reads before installing dependencies.
+      # This env var is a secondary signal for Render's buildpack.
       - key: PYTHON_VERSION
         value: "3.11.9"
       # Force CPU inference — Render has no GPU.
       - key: YOLO_DEVICE
         value: "cpu"
       # Smaller inference grid: saves ~40% peak activation memory vs 640.
-      # Override locally with YOLO_IMGSZ=640 if higher accuracy is needed.
       - key: YOLO_IMGSZ
         value: "416"
     healthCheckPath: /
