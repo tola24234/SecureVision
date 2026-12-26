@@ -1,13 +1,13 @@
 /**
- * dashboard.js — camera stream control, recording control,
+ * dashboard.js â€” camera stream control, recording control,
  *                live stat polling, and alert panel.
  *                
  *                NOW WITH BROWSER CAMERA SUPPORT via getUserMedia
  *
  * On page load:
- *  1. /api/cameras/status  → restore running cameras + recording badges
- *  2. /api/stats           → populate the 6 summary counters
- *  3. /api/alerts          → populate the alert panel immediately
+ *  1. /api/cameras/status  â†’ restore running cameras + recording badges
+ *  2. /api/stats           â†’ populate the 6 summary counters
+ *  3. /api/alerts          â†’ populate the alert panel immediately
  *
  * Then poll all three on intervals.
  * 
@@ -29,7 +29,7 @@ const browserCameras = {};
 /* Resolve the browser-camera class WITHOUT touching an undeclared
    identifier. `if (BrowserCamera && ...)` throws the exact error
    "BrowserCamera is not defined" whenever static/js/browser_camera.js
-   failed to load (stale cache, transient 404, blocked request) — a
+   failed to load (stale cache, transient 404, blocked request) â€” a
    failure mode that only manifests on the HTTPS Render deployment,
    because localhost always takes the server-camera path instead.
    Every consumer in this file must go through this guard. */
@@ -45,7 +45,7 @@ function resetStartButton(cameraId) {
   }
 }
 
-/* ── Camera monitoring start / stop ─────────────────────────────── */
+/* â”€â”€ Camera monitoring start / stop â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 /**
  * Detect if we should use browser camera mode (Render / HTTPS production)
@@ -68,10 +68,10 @@ function startCamera(cameraId) {
 
   // Choose mode based on deployment context
   if (shouldUseBrowserCamera()) {
-    // Production (Render) — use browser camera via getUserMedia
+    // Production (Render) â€” use browser camera via getUserMedia
     startBrowserCamera(cameraId);
   } else {
-    // Development (localhost) — try server camera (cv2.VideoCapture) with browser fallback
+    // Development (localhost) â€” try server camera (cv2.VideoCapture) with browser fallback
     startServerCamera(cameraId);
   }
 }
@@ -124,7 +124,7 @@ async function startBrowserCamera(cameraId) {
   const CamClass = browserCameraClass();
   if (!CamClass) {
     console.error('Browser camera module failed to load: static/js/browser_camera.js');
-    showToast('error', 'Camera module failed to load — reload the page and try again.');
+    showToast('error', 'Camera module failed to load â€” reload the page and try again.');
     resetStartButton(cameraId);
     return;
   }
@@ -181,7 +181,7 @@ async function startBrowserCamera(cameraId) {
     browserCameras[cameraId] = camera;
 
     // 3. Attach MJPEG stream (shows processed frames with detections)
-    // The browser sends raw frames → backend processes → stores in session → MJPEG serves them
+    // The browser sends raw frames â†’ backend processes â†’ stores in session â†’ MJPEG serves them
     attachStream(cameraId);
     
     setRunning(cameraId, true);
@@ -242,14 +242,9 @@ function detachStream(cameraId) {
   if (ph) ph.style.display = '';
 }
 
-function handleStreamError(cameraId) {
-  const img = document.getElementById(`stream-${cameraId}`);
-  if (img && img.src && !img.src.endsWith('/')) {
-    img.style.display = 'none';
-    const ph = document.getElementById(`placeholder-${cameraId}`);
-    if (ph) ph.style.display = '';
-  }
-}
+/* handleStreamError is defined ONCE, early, in base.html (see the inline
+   script right after <body>) so inline onerror handlers on stream images
+   can never fire before the function exists. Do not re-add it here. */
 
 function setRunning(cameraId, running) {
   const badge    = document.getElementById(`status-badge-${cameraId}`);
@@ -281,7 +276,7 @@ function setRunning(cameraId, running) {
   }
 }
 
-/* ── Recording controls ──────────────────────────────────────────── */
+/* â”€â”€ Recording controls â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 function startRecording(cameraId) {
   const btn = document.getElementById(`btn-rec-start-${cameraId}`);
@@ -343,7 +338,7 @@ function formatDuration(totalSec) {
   return `${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
 }
 
-/* ── Per-camera status polling ───────────────────────────────────── */
+/* â”€â”€ Per-camera status polling â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 function fetchCameraStatuses() {
   fetch('/api/cameras/status')
@@ -409,7 +404,7 @@ function fetchCameraStatuses() {
           }
         }
 
-        // EXPERIMENTAL behavior badge (display-only — never an alert)
+        // EXPERIMENTAL behavior badge (display-only â€” never an alert)
         const bBadge = document.getElementById(`behavior-badge-${cameraId}`);
         if (bBadge) {
           const bres = info.behavior && info.behavior.result;
@@ -421,7 +416,7 @@ function fetchCameraStatuses() {
           }
         }
 
-        // Per-detection label list — shows actual class names from the model
+        // Per-detection label list â€” shows actual class names from the model
         const detList = document.getElementById(`detections-list-${cameraId}`);
         if (detList) {
           const dets = info.detections || [];
@@ -441,10 +436,10 @@ function fetchCameraStatuses() {
                 : (d.source_model === 'study'
                   ? '<span class="badge bg-primary ms-1" style="font-size:.5rem">S</span>'
                   : '');
-              const title = `Source: ${d.source_model || 'yolo11n'} · bbox: ${(d.bbox || []).join(',')}`;
+              const title = `Source: ${d.source_model || 'yolo11n'} Â· bbox: ${(d.bbox || []).join(',')}`;
               return `<span class="badge ${cls} me-1 mb-1" title="${title}" style="font-size:.68rem">${label} ${pct}%${srcTag}</span>`;
             }).join('');
-            detList.style.display = 'flex';   // must be 'flex' not '' — inline style would revert to 'none'
+            detList.style.display = 'flex';   // must be 'flex' not '' â€” inline style would revert to 'none'
           } else {
             detList.innerHTML = '';
             detList.style.display = 'none';
@@ -460,7 +455,7 @@ function fetchCameraStatuses() {
             const worldCount = dets.filter(d => d.source_model === 'yolo-world').length;
             const studyCount = dets.filter(d => d.source_model === 'study').length;
             oBadge.textContent = `${total} obj`;
-            oBadge.title = `${total} object(s) — ${worldCount} from YOLO-World, ${studyCount} from the study model`;
+            oBadge.title = `${total} object(s) â€” ${worldCount} from YOLO-World, ${studyCount} from the study model`;
             oBadge.classList.remove('d-none');
           } else {
             oBadge.classList.add('d-none');
@@ -474,7 +469,7 @@ function fetchCameraStatuses() {
     .catch(() => {});
 }
 
-/* ── Dashboard stats ─────────────────────────────────────────────── */
+/* â”€â”€ Dashboard stats â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 function fetchStats() {
   fetch('/api/stats')
@@ -492,7 +487,7 @@ function fetchStats() {
     .catch(() => {});
 }
 
-/* ── Detection history (hybrid YOLO11n + YOLO-World) ────────────────── */
+/* â”€â”€ Detection history (hybrid YOLO11n + YOLO-World) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 function fetchDetectionHistory() {
   fetch('/api/detections/history?limit=12')
@@ -531,7 +526,7 @@ function fetchDetectionHistory() {
           <div class="d-flex gap-2 align-items-center px-3 py-1"
                style="border-bottom:1px solid rgba(255,255,255,0.05)">
             <span class="badge ${cls}" style="font-size:.62rem">${escHtml(label)} ${pct}%</span>
-            <span class="text-secondary flex-grow-1 text-truncate" style="font-size:.68rem">${srcBadge} ${cam} · ${ts}</span>
+            <span class="text-secondary flex-grow-1 text-truncate" style="font-size:.68rem">${srcBadge} ${cam} Â· ${ts}</span>
           </div>`;
       }).join('');
     })
@@ -543,7 +538,7 @@ function setText(id, val) {
   if (el) el.textContent = val;
 }
 
-/* ── Alert panel ─────────────────────────────────────────────────── */
+/* â”€â”€ Alert panel â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 const EVENT_TYPE_LABELS = {
   zone_entry:        { label: 'Zone Entry',   cls: 'bg-danger' },
@@ -563,7 +558,7 @@ function fetchAlerts() {
 
       list.innerHTML = alerts.map(a => {
         const meta = EVENT_TYPE_LABELS[a.event_type] || { label: a.event_type, cls: 'bg-secondary' };
-        const zone = a.zone_name ? `Zone: ${escHtml(a.zone_name)} · ` : '';
+        const zone = a.zone_name ? `Zone: ${escHtml(a.zone_name)} Â· ` : '';
         const conf = a.confidence > 0 ? `${(a.confidence * 100).toFixed(0)}%` : '';
         return `
           <div class="card bg-black border-danger mb-2">
@@ -589,7 +584,7 @@ function escHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
-/* ── Toast helper ────────────────────────────────────────────────── */
+/* â”€â”€ Toast helper â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 function showToast(type, message) {
   const bg = type === 'error' ? 'bg-danger' : 'bg-success';
@@ -612,7 +607,7 @@ function showToast(type, message) {
   new bootstrap.Toast(document.getElementById(id), { delay: 4000 }).show();
 }
 
-/* ── EXPERIMENTAL behavior-classification panel (display-only) ───── */
+/* â”€â”€ EXPERIMENTAL behavior-classification panel (display-only) â”€â”€â”€â”€â”€ */
 
 function fetchBehaviorPanel() {
   fetch('/api/cameras/status')
@@ -638,7 +633,7 @@ function fetchBehaviorPanel() {
         return `
           <div class="d-flex gap-2 align-items-center px-3 py-1"
                style="border-bottom:1px solid rgba(255,255,255,0.05)">
-            <span class="badge ${badgeCls}" style="font-size:.62rem">EXPERIMENTAL · ${escHtml(r.label)} ${pct}%</span>
+            <span class="badge ${badgeCls}" style="font-size:.62rem">EXPERIMENTAL Â· ${escHtml(r.label)} ${pct}%</span>
             <span class="text-secondary flex-grow-1 text-truncate" style="font-size:.68rem">${cam}</span>
           </div>`;
       }).join('');
@@ -646,7 +641,7 @@ function fetchBehaviorPanel() {
     .catch(() => {});
 }
 
-/* ── Initialization ──────────────────────────────────────────────── */
+/* â”€â”€ Initialization â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 document.addEventListener('DOMContentLoaded', () => {
   fetchStats();

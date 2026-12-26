@@ -1,10 +1,10 @@
 /**
- * browser_camera.js — Client-side camera capture using getUserMedia
+ * browser_camera.js â€” Client-side camera capture using getUserMedia
  *
  * Architecture (Render / HTTPS production):
- *  1. getUserMedia() → live video in a hidden <video> element
+ *  1. getUserMedia() â†’ live video in a hidden <video> element
  *  2. Canvas captures frames from video at frameRate fps
- *  3. Each frame → POST /cameras/<id>/upload_frame → YOLO detection on server
+ *  3. Each frame â†’ POST /cameras/<id>/upload_frame â†’ YOLO detection on server
  *  4. Server returns annotated JPEG bytes in JSON (base64)
  *  5. Canvas draws the annotated JPEG so the user sees detections live
  *  6. The <video> element is shown directly for smooth, low-latency preview
@@ -39,7 +39,7 @@ class BrowserCamera {
     this._pendingUpload = false;  // prevent overlapping uploads
   }
 
-  /* ── Static helpers ─────────────────────────────────────────── */
+  /* â”€â”€ Static helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
   static isSupported() {
     return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
@@ -54,7 +54,7 @@ class BrowserCamera {
     );
   }
 
-  /* ── Lifecycle ──────────────────────────────────────────────── */
+  /* â”€â”€ Lifecycle â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
   async start() {
     if (this.isRunning) {
@@ -81,7 +81,7 @@ class BrowserCamera {
         audio: false,
       });
 
-      /* ── Build video element ──────────────────────────────── */
+      /* â”€â”€ Build video element â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
       this.videoElement = document.createElement('video');
       this.videoElement.srcObject = this.stream;
       this.videoElement.autoplay = true;
@@ -97,13 +97,13 @@ class BrowserCamera {
         setTimeout(() => reject(new Error('Video metadata timeout')), 10000);
       });
 
-      /* ── Build off-screen capture canvas ─────────────────── */
+      /* â”€â”€ Build off-screen capture canvas â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
       this.captureCanvas = document.createElement('canvas');
       this.captureCanvas.width  = this.options.frameWidth;
       this.captureCanvas.height = this.options.frameHeight;
       this.captureCtx = this.captureCanvas.getContext('2d');
 
-      /* ── Build visible overlay canvas ────────────────────── */
+      /* â”€â”€ Build visible overlay canvas â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
       this.overlayCanvas = document.createElement('canvas');
       this.overlayCanvas.width  = this.options.frameWidth;
       this.overlayCanvas.height = this.options.frameHeight;
@@ -165,7 +165,7 @@ class BrowserCamera {
     };
   }
 
-  /* ── Frame capture loop ─────────────────────────────────────── */
+  /* â”€â”€ Frame capture loop â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
   _startFrameCapture() {
     const ms = 1000 / this.options.frameRate;
@@ -250,14 +250,14 @@ class BrowserCamera {
     }
   }
 
-  /* ── Detection UI ───────────────────────────────────────────── */
+  /* â”€â”€ Detection UI â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
   _updateDetectionUI(detections) {
     const personCount = detections.person_count || 0;
     const motion      = detections.motion_active || false;
     const objects     = detections.objects || [];
 
-    // ── Person count badge ────────────────────────────────────
+    // â”€â”€ Person count badge â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     const pBadge = document.getElementById(`persons-badge-${this.cameraId}`);
     const pCount = document.getElementById(`persons-count-${this.cameraId}`);
     if (pBadge && pCount) {
@@ -265,11 +265,11 @@ class BrowserCamera {
       pBadge.classList.toggle('d-none', personCount === 0);
     }
 
-    // ── Motion badge ──────────────────────────────────────────
+    // â”€â”€ Motion badge â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     const mBadge = document.getElementById(`motion-badge-${this.cameraId}`);
     if (mBadge) mBadge.classList.toggle('d-none', !motion);
 
-    // ── Per-object label list ─────────────────────────────────
+    // â”€â”€ Per-object label list â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     // Renders actual class names (e.g. "Cell Phone 87%") from model.names.
     // Targets an optional <div id="detections-list-{id}"> in the template.
     const listEl = document.getElementById(`detections-list-${this.cameraId}`);
@@ -287,27 +287,30 @@ class BrowserCamera {
         const srcTag = obj.source_model === 'yolo-world'
           ? '<span class="badge bg-warning text-dark ms-1" style="font-size:.5rem">W</span>'
           : '';
-        const title = `Source: ${obj.source_model || 'yolo11n'} · bbox: ${(obj.bbox || []).join(',')}`;
+        const title = `Source: ${obj.source_model || 'yolo11n'} Â· bbox: ${(obj.bbox || []).join(',')}`;
         return `<span class="badge ${badgeCls} me-1 mb-1" title="${title}" style="font-size:.7rem">${label} ${pct}%${srcTag}</span>`;
       }).join('');
-      listEl.style.display = 'flex';   // must be 'flex' not '' — inline style reverts to 'none'
+      listEl.style.display = 'flex';   // must be 'flex' not '' â€” inline style reverts to 'none'
     } else if (listEl) {
       listEl.innerHTML = '';
       listEl.style.display = 'none';
     }
 
-    // ── Object count badge ────────────────────────────────────
+    // â”€â”€ Object count badge â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     const oBadge = document.getElementById(`objects-badge-${this.cameraId}`);
     if (oBadge) {
       const worldCount = objects.filter(o => o.source_model === 'yolo-world').length;
       if (objects.length > 0) {
         oBadge.textContent = `${objects.length} obj`;
-        oBadge.title = `${objects.length} object(s) — ${worldCount} from YOLO-World`;
+        oBadge.title = `${objects.length} object(s) â€” ${worldCount} from YOLO-World`;
         oBadge.classList.remove('d-none');
+      } else {
+        oBadge.classList.add('d-none');
+      }
     }
   }
 
-  /* ── Camera switching ───────────────────────────────────────── */
+  /* â”€â”€ Camera switching â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
   async switchCamera() {
     this.options.facingMode = this.options.facingMode === 'user' ? 'environment' : 'user';
@@ -327,8 +330,8 @@ class BrowserCamera {
 }
 
 /* Expose the class explicitly on window so consuming scripts
-   (dashboard.js) can always resolve and feature-detect it — even if
-   this file is ever loaded as a module, concatenated, or reordered —
+   (dashboard.js) can always resolve and feature-detect it â€” even if
+   this file is ever loaded as a module, concatenated, or reordered â€”
    instead of relying on top-level lexical class scoping alone. */
 window.BrowserCamera = BrowserCamera;
 

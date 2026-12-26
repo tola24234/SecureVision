@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Detection Center — SecureVision{% endblock %}
+{% block title %}Detection Center â€” SecureVision{% endblock %}
 
 {% block content %}
 <div class="page-header">
@@ -14,7 +14,7 @@
         <i class="bi bi-camera-video-fill"></i>
       </div>
       <div>
-        <div class="sv-stat-val" id="stat-active-cameras">—</div>
+        <div class="sv-stat-val" id="stat-active-cameras">â€”</div>
         <div class="sv-stat-label">Active Cameras</div>
       </div>
     </div>
@@ -25,7 +25,7 @@
         <i class="bi bi-person-fill"></i>
       </div>
       <div>
-        <div class="sv-stat-val" id="stat-persons">—</div>
+        <div class="sv-stat-val" id="stat-persons">â€”</div>
         <div class="sv-stat-label">People Detected Now</div>
       </div>
     </div>
@@ -96,16 +96,16 @@
                   <i class="bi bi-person-fill"></i>
                   <span id="persons-count-{{ cam.id }}">{{ svc.get('persons', 0) }}</span>
                 </span>
-                {% if not svc.get('persons') %}<span class="text-secondary">—</span>{% endif %}
+                {% if not svc.get('persons') %}<span class="text-secondary">â€”</span>{% endif %}
               </td>
               <td>
                 <span id="motion-badge-{{ cam.id }}" class="badge bg-warning text-dark {% if not svc.get('motion') %}d-none{% endif %}">Motion</span>
-                {% if not svc.get('motion') %}<span class="text-secondary">—</span>{% endif %}
+                {% if not svc.get('motion') %}<span class="text-secondary">â€”</span>{% endif %}
               </td>
               <td style="max-width:220px">
                 <!-- Filled by dashboard.js with actual class names from model.names -->
                 <div id="detections-list-{{ cam.id }}" style="flex-wrap:wrap; display:none;"></div>
-                <span class="text-secondary" id="detections-empty-{{ cam.id }}">—</span>
+                <span class="text-secondary" id="detections-empty-{{ cam.id }}">â€”</span>
               </td>
               <td class="pe-3">
                 <div class="d-flex gap-1">
@@ -170,9 +170,9 @@
             {% endif %}
           </dd>
           <dt class="col-6 text-secondary">Classes</dt>
-          <dd class="col-6">{{ model_info.num_classes if model_info.loaded else '—' }}</dd>
+          <dd class="col-6">{{ model_info.num_classes if model_info.loaded else 'â€”' }}</dd>
           <dt class="col-6 text-secondary">Mode</dt>
-          <dd class="col-6">{{ model_info.mode if model_info.loaded else '—' }}</dd>
+          <dd class="col-6">{{ model_info.mode if model_info.loaded else 'â€”' }}</dd>
           <dt class="col-6 text-secondary">Person class</dt>
           <dd class="col-6">Index {{ model_info.person_class_id }}</dd>
           <dt class="col-6 text-secondary">Confidence</dt>
@@ -287,7 +287,7 @@ function refreshAll() {
         mBadge.classList.toggle('d-none', !(info.is_running && info.motion_active));
       }
 
-      // Detection labels — show actual class names (e.g. "Cell Phone 87%")
+      // Detection labels â€” show actual class names (e.g. "Cell Phone 87%")
       const detList  = document.getElementById(`detections-list-${id}`);
       const detEmpty = document.getElementById(`detections-empty-${id}`);
       const dets = info.detections || [];
@@ -302,10 +302,10 @@ function refreshAll() {
             const cls = d.is_person
               ? 'bg-success'
               : (d.source_model === 'yolo-world' ? 'bg-warning text-dark' : 'bg-info text-dark');
-            const title = `Source: ${d.source_model || 'yolo11n'} · bbox: ${(d.bbox || []).join(',')}`;
+            const title = `Source: ${d.source_model || 'yolo11n'} Â· bbox: ${(d.bbox || []).join(',')}`;
             return `<span class="badge ${cls} me-1 mb-1" title="${title}" style="font-size:.62rem">${label} ${pct}%</span>`;
           }).join('');
-          detList.style.display = 'flex';   // must be 'flex' not '' — inline style reverts to 'none'
+          detList.style.display = 'flex';   // must be 'flex' not '' â€” inline style reverts to 'none'
           if (detEmpty) detEmpty.style.display = 'none';
         } else {
           detList.innerHTML = '';
@@ -328,9 +328,7 @@ function stopCamera(id) {
     .then(r => r.json())
     .then(() => location.reload());
 }
-function startRecording() {}
-function stopRecording() {}
-function handleStreamError() {}
-function setRecordingUI() {}
+/* No dummy stubs here: handleStreamError comes from base.html's early
+   inline script; recording controls are not rendered on this page. */
 </script>
 {% endblock %}

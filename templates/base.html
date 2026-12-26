@@ -19,17 +19,36 @@
 </head>
 
 <body>
+<script>
+/* Single, early definition of the stream-image error handler.
+   dashboard.html and live_monitoring.html attach it inline via
+   onerror="handleStreamError(<id>)" on <img id="stream-<id>"> elements
+   that are parsed BEFORE dashboard.js loads at the end of <body>. When
+   a camera is already running at page load, the MJPEG request can fail
+   while the parser is still in the middle of the document, which raised
+   "handleStreamError is not defined". Defining it here guarantees it
+   exists before the first image tag is ever parsed. dashboard.js keeps
+   calling/overriding nothing â€” this is the only definition. */
+window.handleStreamError = function (cameraId) {
+  const img = document.getElementById('stream-' + cameraId);
+  if (img && img.src && !img.src.endsWith('/')) {
+    img.style.display = 'none';
+    const ph = document.getElementById('placeholder-' + cameraId);
+    if (ph) ph.style.display = '';
+  }
+};
+</script>
 {% if session.user_id %}
 
-<!-- ── Mobile overlay ─────────────────────────────────────────── -->
+<!-- â”€â”€ Mobile overlay â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ -->
 <div id="sb-overlay"></div>
 
-<!-- ══════════════════════════════════════════════════════════════
+<!-- â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
      APP SHELL
-══════════════════════════════════════════════════════════════ -->
+â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• -->
 <div id="app-shell">
 
-  <!-- ── SIDEBAR ──────────────────────────────────────────────── -->
+  <!-- â”€â”€ SIDEBAR â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ -->
   <nav id="sidebar">
 
     <!-- Brand -->
@@ -169,10 +188,10 @@
 
   </nav><!-- /#sidebar -->
 
-  <!-- ── MAIN WRAPPER ─────────────────────────────────────────── -->
+  <!-- â”€â”€ MAIN WRAPPER â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ -->
   <div id="main-wrapper">
 
-    <!-- ── TOPBAR ───────────────────────────────────────────── -->
+    <!-- â”€â”€ TOPBAR â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ -->
     <header id="topbar">
       <!-- Sidebar toggle -->
       <button id="sb-toggle" aria-label="Toggle sidebar">
@@ -204,7 +223,7 @@
       <!-- Global search -->
       <div id="global-search-wrap">
         <i class="bi bi-search" id="search-icon"></i>
-        <input type="text" id="global-search" placeholder="Search… (Ctrl+K)"
+        <input type="text" id="global-search" placeholder="Searchâ€¦ (Ctrl+K)"
                autocomplete="off" spellcheck="false" />
         <div id="search-results"></div>
       </div>
@@ -255,7 +274,7 @@
       </div><!-- /.topbar-right -->
     </header><!-- /#topbar -->
 
-    <!-- ── PAGE CONTENT ─────────────────────────────────────── -->
+    <!-- â”€â”€ PAGE CONTENT â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ -->
     <main id="page-content">
 
       <!-- Breadcrumb -->
@@ -305,8 +324,8 @@
      Render redeploy instead of pairing a new dashboard.js with a stale
      or missing camera module. Load order matters: browser_camera.js must
      precede any page script that consumes window.BrowserCamera. -->
-<script src="{{ url_for('static', filename='js/browser_camera.js') }}?v=20261226"></script>
-<script src="{{ url_for('static', filename='js/sidebar.js') }}?v=20261226"></script>
+<script src="{{ url_for('static', filename='js/browser_camera.js') }}?v=20261227"></script>
+<script src="{{ url_for('static', filename='js/sidebar.js') }}?v=20261227"></script>
 {% endif %}
 
 {% block scripts %}{% endblock %}
