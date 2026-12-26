@@ -1,9 +1,41 @@
+# Render blueprint for SecureVision.
+#
+# Memory budget (Free plan = 512 MB, measured locally on the CPU profile):
+#   torch import            ~205 MB
+#   + ultralytics / cv2     ~+100 MB
+#   + base YOLO11n weights + first inference   ~+65 MB
+#   + study model weights + inference          ~+60 MB
+#   => roughly 350-450 MB with YOLO-World and the behavior classifier OFF.
+# YOLO-World additionally downloads/loads a 354 MB CLIP checkpoint and the
+# ResNet18 classifier adds torchvision (~85 MB) plus a 44.8 MB checkpoint.
+# Both are therefore DISABLED by default here; flip the env vars below to
+# "true" only on an instance with >= 1 GB RAM.
 services:
   - type: web
     name: securevision
     env: python
     plan: free
-    buildCommand: pip install -r requirements.txt
+    # Why the build fetches weights manually: the trained weights in
+    # models/ are stored as Git LFS pointers in the GitHub repo. Render's
+    # clone does not resolve LFS objects, so without this step the files
+    # would be ~130-byte pointer stubs and every secondary model would
+    # degrade to "unavailable" at startup. The media.githubusercontent.com
+    # URLs serve the real LFS binaries for this public repo, and each
+    # download is verified against the SHA-256 recorded in models/README.md
+    # (which matches the LFS pointer oids) so a truncated or tampered
+    # download fails the build instead of silently disabling a model.
+    buildCommand: >
+      set -e;
+      pip install -r requirements.txt;
+      curl -fsSL -o 'models/best.pt'
+      https://media.githubusercontent.com/media/tola24234/SecureVision/main/models/best.pt;
+      echo '6871f39a7c467b2c26fe2e1ac18021423dd76f0a6c02293ced8e43d2ca64e58a  models/best.pt' | sha256sum -c -;
+      curl -fsSL -o 'models/best (3).pt'
+      https://media.githubusercontent.com/media/tola24234/SecureVision/main/models/best%20%283%29.pt;
+      echo 'c9e2625bdda048260b5fda0a6671bc1a5fecf410483fa656e5811f229286d8dc  models/best (3).pt' | sha256sum -c -;
+      curl -fsSL -o 'models/resnet18_behavior_classifier.pth'
+      https://media.githubusercontent.com/media/tola24234/SecureVision/main/models/resnet18_behavior_classifier.pth;
+      echo '32978ca970fffa609768b1807937a691c4dd12e4f32a58f6f7828443086ecd3e  models/resnet18_behavior_classifier.pth' | sha256sum -c -
     startCommand: >
       gunicorn
       --workers 1
@@ -19,18 +51,55 @@ services:
         generateValue: true
       - key: DATABASE_URL
         value: sqlite:///security_monitoring.db
+      # ── Base model ────────────────────────────────────────────────
+      # yolo11n.pt (~5.4 MB) is auto-downloaded by Ultralytics on first
+      # load. Switch USE_CUSTOM_MODEL to "true" to run the custom 11-class
+      # model (models/best.pt) instead — the file is fetched by the build.
       - key: YOLO_MODEL_PATH
         value: yolo11n.pt
-      # Custom-trained model path (relative to project root).
-      # Switch USE_CUSTOM_MODEL to "true" in the Render dashboard to activate.
       - key: YOLO_CUSTOM_MODEL_PATH
         value: models/best.pt
       - key: USE_CUSTOM_MODEL
         value: "false"
+      # ── Secondary models ───────────────────────────────────────────
+      # Study-object model (models/best (3).pt, 22 classes, ~5.3 MB):
+      # cheap enough for the 512 MB free instance — enabled.
+      - key: STUDY_MODEL_PATH
+        value: models/best (3).pt
+      - key: STUDY_MODEL_ENABLED
+        value: "true"
+      - key: STUDY_MODEL_CONFIDENCE
+        value: "0.35"
+      - key: STUDY_MODEL_INTERVAL
+        value: "5"
+      # YOLO-World open-vocabulary side: DISABLED on the free plan.
+      # Enabling it makes Ultralytics download yolov8s-worldv2.pt (~25 MB)
+      # plus the 354 MB CLIP ViT-B/32 checkpoint and load the CLIP text
+      # encoder — far beyond 512 MB. Enable only on >= 1 GB instances.
+      - key: YOLO_WORLD_ENABLED
+        value: "false"
+      - key: YOLO_WORLD_MODEL_PATH
+        value: yolov8s-worldv2.pt
+      - key: YOLO_WORLD_CONFIDENCE
+        value: "0.20"
+      - key: YOLO_WORLD_INTERVAL
+        value: "10"
+      # Experimental ResNet18 behavior classifier: DISABLED on the free
+      # plan for memory (torchvision import + 44.8 MB checkpoint push the
+      # process close to the 512 MB cap). The checkpoint is still fetched
+      # by the build, so flipping this to "true" on a larger instance is
+      # the only change needed. Predictions remain display-only/EXPERIMENTAL.
+      - key: BEHAVIOR_MODEL_PATH
+        value: models/resnet18_behavior_classifier.pth
+      - key: BEHAVIOR_ENABLED
+        value: "false"
+      - key: BEHAVIOR_INTERVAL
+        value: "25"
+      # ── Detection tuning ───────────────────────────────────────────
       - key: DEFAULT_CONFIDENCE
         value: "0.45"
       - key: DEFAULT_FPS_LIMIT
-        value: "15"
+        value: "8"
       - key: ALERT_COOLDOWN_SECONDS
         value: "10"
       # Python version is primarily controlled by .python-version in the
@@ -44,4 +113,5 @@ services:
       # Smaller inference grid: saves ~40% peak activation memory vs 640.
       - key: YOLO_IMGSZ
         value: "416"
-    healthCheckPath: /
+    # "/" redirects to /login (302); /healthz answers 200 without auth.
+    healthCheckPath: /healthz

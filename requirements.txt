@@ -54,6 +54,8 @@ ultralytics-thop>=2.2.4
 # 2.5.x pin would break the build.
 numpy>=1.23.0
 Pillow>=7.1.2
+# Parsing render.yaml in the test-suite (tests/test_render_config.py).
+PyYAML>=6.0.1
 python-dotenv>=1.0.0
 requests>=2.23.0
 psutil>=5.8.0

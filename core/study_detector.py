@@ -170,6 +170,10 @@ class StudyObjectDetector:
         return str(_PROJECT_ROOT / p)
 
     def _ensure_model(self) -> None:
+        # Skip loading entirely while disabled so the optional study model
+        # costs no memory on hosts that run with STUDY_MODEL_ENABLED=false.
+        if not self.enabled:
+            return
         if self._loaded or self._failed:
             return
         with self._load_lock:

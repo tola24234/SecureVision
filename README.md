@@ -22,10 +22,11 @@ The application provides the following default administrator credentials for acc
 ## 🚀 Core Features
 
 - **Real-Time Video Monitoring:** Supports webcams, video files, and RTSP camera streams.
+- **Browser Camera Mode:** Client-side `getUserMedia` capture with frame upload, so visitors' own cameras work on HTTPS cloud hosts (including Render) that have no server-side webcam.
 - **AI Person Detection:** Uses YOLO11n for person detection and confidence estimation.
 - **Study-Object Detection:** Custom-trained 22-class YOLO11n model detects study-related objects (laptop, pen, water bottle, iPad, …).
-- **Open-Vocabulary Detection:** Optional YOLO-World side model adds extra object classes on top of the base model.
-- **Experimental Behavior Classification:** A ResNet18 classifier labels frames aggressive / non_aggressive. Display-only and always marked EXPERIMENTAL — see the model table below.
+- **Open-Vocabulary Detection:** Optional YOLO-World side model adds extra object classes on top of the base model. Enabled by default locally; disabled on Render's 512 MB free instances (see Deployment below).
+- **Experimental Behavior Classification:** A ResNet18 classifier labels frames aggressive / non_aggressive. Display-only and always marked EXPERIMENTAL — see the model table below. Enabled by default locally; disabled on Render's free tier for memory reasons.
 - **Restricted Zone Monitoring:** Polygon-based zone configuration and entry detection.
 - **Motion Detection:** OpenCV MOG2-based background subtraction.
 - **Automated Alerts:** Notifications for restricted-zone entry, motion events, and camera disconnections.
@@ -111,8 +112,14 @@ Settings page (live overrides persisted in the database).
 | `STUDY_MODEL_CONFIDENCE` | `0.35` | Study-model confidence threshold |
 | `STUDY_MODEL_INTERVAL` | `5` | Run the study model every N-th frame |
 | `BEHAVIOR_MODEL_PATH` | `models/resnet18_behavior_classifier.pth` | ResNet18 checkpoint |
-| `BEHAVIOR_ENABLED` | `true` | Enables the experimental classifier (display-only) |
+| `BEHAVIOR_ENABLED` | `true` | Enables the experimental classifier (display-only); `render.yaml` sets `false` on Render free tier |
 | `BEHAVIOR_INTERVAL` | `25` | Classify every N-th processed frame |
+
+> **Render note:** on Render the startup defaults come from `render.yaml`
+> (or the dashboard environment variables), not `.env`. The blueprint
+> deliberately ships memory-safe values for 512 MB free instances:
+> `YOLO_WORLD_ENABLED=false`, `BEHAVIOR_ENABLED=false`,
+> `STUDY_MODEL_ENABLED=true`, `YOLO_DEVICE=cpu`, `YOLO_IMGSZ=416`.
 
 Enable/disable at runtime: **Settings** page → *Study-Object Detection* and
 *Behavior Classification (ResNet18)* toggles. The base YOLO model is switched
@@ -228,11 +235,44 @@ SecureVision supports local and server-based deployment.
 | Development | Local Flask server |
 | Laboratory | Computer with connected webcam |
 | Production | Linux server with Gunicorn and Nginx |
-| Cloud | Render, Railway, or VPS |
+| Cloud | Render (see below), Railway, or VPS |
 
 **Camera Compatibility:** Cloud-hosted applications cannot directly access a webcam connected to a visitor's computer. Browser camera access requires appropriate permissions and HTTPS. Network cameras require supported streams and network connectivity.
 
 For additional deployment instructions, see [DEPLOYMENT.md](DEPLOYMENT.md).
+
+### Deploying to Render (current live deployment)
+
+The live demo runs on Render at <https://securevision-pr.onrender.com/>.
+`render.yaml` in the repository root is the deployment blueprint; the key
+points are documented in detail in [DEPLOYMENT.md](DEPLOYMENT.md):
+
+- **Model weights.** The trained weights are Git LFS objects, which
+  Render's clone does not resolve. The blueprint's build command downloads
+  `models/best.pt`, `models/best (3).pt` and
+  `models/resnet18_behavior_classifier.pth` from GitHub's LFS media
+  endpoint and verifies each file's SHA-256 before installing
+  dependencies. `yolo11n.pt` (the base detector) is auto-downloaded by
+  Ultralytics on first boot.
+- **Memory budget (512 MB free tier).** YOLO-World and the experimental
+  ResNet18 behavior classifier are disabled by default on Render because
+  together with torch/ultralytics they exceed the cap (YOLO-World alone
+  loads a 354 MB CLIP checkpoint). Study-object detection stays enabled.
+  Flip `YOLO_WORLD_ENABLED` / `BEHAVIOR_ENABLED` to `true` only on an
+  instance with at least 1 GB RAM.
+- **Health check.** `/healthz` answers `200` without authentication; the
+  blueprint points Render's health check path at it (`/` redirects to the
+  login page, which is not a valid health signal).
+- **Ephemeral storage.** SQLite data, uploaded frames and recordings live
+  on the instance filesystem and are lost on every redeploy or idle
+  spin-down (Render free services spin down after 15 minutes without
+  traffic). Attach a persistent disk or a managed Postgres on a paid plan
+  for durable data.
+- **Applying blueprint changes.** If the service was created manually
+  rather than from the blueprint, mirror the blueprint's environment
+  variables in the Render dashboard (Settings → Environment) and set the
+  health check path to `/healthz`; pushing `render.yaml` alone does not
+  change an existing non-blueprint service.
 
 ## 🔐 Security and Privacy
 

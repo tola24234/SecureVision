@@ -201,6 +201,14 @@ class BehaviorClassifier:
         return _PROJECT_ROOT / p
 
     def _ensure_model(self) -> None:
+        # Never load weights (or even import torch/torchvision) while the
+        # classifier is disabled. This keeps the optional component's
+        # full memory cost off hosts that run with BEHAVIOR_ENABLED=false
+        # (e.g. Render's 512 MB free instances). Enabling it from the
+        # Settings page or environment makes the next classify() call
+        # load the checkpoint lazily.
+        if not self.enabled:
+            return
         if self._loaded or self._failed:
             return
         with self._load_lock:
@@ -234,11 +242,20 @@ class BehaviorClassifier:
                 model.load_state_dict(state_dict, strict=True)
                 model.eval()
 
+                # Release the unpickled checkpoint container promptly. The
+                # raw file bytes and the dict scaffolding are only needed
+                # during load; dropping them early keeps peak memory lower
+                # on RAM-capped hosts (Render free tier is 512 MB).
                 self._model = model
                 self._class_mapping = {
                     str(k): int(v) for k, v in class_mapping.items()
                 }
                 self._idx_to_label = {v: k for k, v in self._class_mapping.items()}
+                del checkpoint, state_dict, class_mapping
+                import gc
+
+                gc.collect()
+
                 self._device = _resolve_device()
                 self._loaded = True
                 logger.info(

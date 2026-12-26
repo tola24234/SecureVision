@@ -14,6 +14,16 @@ git lfs pull
 Without LFS the files exist as tiny pointer stubs and the app will log
 "model file not found" for the affected component.
 
+## Render deployments
+
+Render's clone of this repository does **not** resolve Git LFS objects,
+so on Render the weights are fetched by the build command in
+`render.yaml`: each file is downloaded from GitHub's LFS media endpoint
+(`media.githubusercontent.com/media/tola24234/SecureVision/main/...`) and
+verified against the SHA-256 digests in the manifest above. A failed or
+truncated download aborts the build rather than silently disabling a
+model at startup. The app itself never writes to these files.
+
 ## Manifest
 
 | File | Size | SHA-256 | Architecture | Classes | Loaded by |

@@ -153,15 +153,19 @@ detector.base._ensure_model()
 
 # Eager-load the secondary models too (each is loaded exactly once for the
 # whole process lifetime).  Missing files / load failures are logged and
-# degrade gracefully — the app still starts.
-try:
-    detector.study._ensure_model()
-except Exception as exc:  # pragma: no cover - defensive
-    logger.warning("Study model eager load failed: %s", exc)
-try:
-    behavior_classifier._ensure_model()
-except Exception as exc:  # pragma: no cover - defensive
-    logger.warning("Behavior classifier eager load failed: %s", exc)
+# degrade gracefully — the app still starts.  Models disabled through
+# configuration are NOT loaded here; their first enabled frame loads them
+# lazily, so a disabled component costs no memory at all.
+if detector.study is not None and detector.study.enabled:
+    try:
+        detector.study._ensure_model()
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.warning("Study model eager load failed: %s", exc)
+if behavior_classifier.enabled:
+    try:
+        behavior_classifier._ensure_model()
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.warning("Behavior classifier eager load failed: %s", exc)
 
 # Sync the DB-persisted model choice so Settings UI matches what actually loaded.
 # This runs inside the already-created app context from init_db().
@@ -330,6 +334,17 @@ def index():
     if session.get("user_id"):
         return redirect(url_for("dashboard"))
     return redirect(url_for("login"))
+
+
+@app.route("/healthz")
+def healthz():
+    """Unauthenticated 200 health probe for Render's health check path.
+
+    "/" redirects to /login (302), which is not a reliable health signal,
+    so this endpoint answers statically without touching models or the DB.
+    """
+    return {"status": "ok"}, 200
+
 
 
 @app.route("/login", methods=["GET", "POST"])

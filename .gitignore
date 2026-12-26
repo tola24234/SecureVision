@@ -97,3 +97,7 @@ weights/
 # ── Local test scripts (temporary, not application code) ─────────
 test_cam_delete.py
 camera_test.py
+# Nested clone of this same repository (carries its own .git and staged
+# mass-deletions in its index). Never commit it: `git add -A` would either
+# embed a gitlink or duplicate the whole tree.
+SecureVision/
