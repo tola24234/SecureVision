@@ -1,16 +1,17 @@
 /**
  * browser_camera.js — Client-side camera capture using getUserMedia
- * 
- * This module enables SecureVision to access cameras from the user's device
- * (laptop webcam, phone camera, tablet camera) instead of only the server's camera.
- * 
- * Architecture:
- * 1. Request camera permission via navigator.mediaDevices.getUserMedia()
- * 2. Display live video in a <video> element
- * 3. Capture frames from video to canvas
- * 4. Send frames to backend via WebSocket or HTTP POST
- * 5. Backend processes frames through OpenCV detection pipeline
- * 6. Display detection results and status updates
+ *
+ * Architecture (Render / HTTPS production):
+ *  1. getUserMedia() → live video in a hidden <video> element
+ *  2. Canvas captures frames from video at frameRate fps
+ *  3. Each frame → POST /cameras/<id>/upload_frame → YOLO detection on server
+ *  4. Server returns annotated JPEG bytes in JSON (base64)
+ *  5. Canvas draws the annotated JPEG so the user sees detections live
+ *  6. The <video> element is shown directly for smooth, low-latency preview
+ *     while the annotated canvas overlay updates at upload rate
+ *
+ * This avoids the black-screen problem: the video element shows the raw camera
+ * feed immediately, and the annotation canvas updates as responses arrive.
  */
 
 'use strict';
@@ -19,337 +20,312 @@ class BrowserCamera {
   constructor(cameraId, options = {}) {
     this.cameraId = cameraId;
     this.options = {
-      frameRate: options.frameRate || 10, // FPS to send to backend
+      frameRate: options.frameRate || 10,
       frameWidth: options.frameWidth || 640,
       frameHeight: options.frameHeight || 480,
-      facingMode: options.facingMode || 'user', // 'user' or 'environment'
-      ...options
+      facingMode: options.facingMode || 'user',
+      jpegQuality: options.jpegQuality || 0.82,
     };
 
     this.stream = null;
     this.videoElement = null;
-    this.canvasElement = null;
-    this.canvasContext = null;
+    this.captureCanvas = null;    // off-screen canvas for frame capture
+    this.captureCtx = null;
+    this.overlayCanvas = null;    // visible canvas drawn on top of video
+    this.overlayCtx = null;
     this.frameInterval = null;
     this.isRunning = false;
-    this.isPaused = false;
     this.frameCount = 0;
-    this.lastFrameTime = 0;
-    this.socket = null;
+    this._pendingUpload = false;  // prevent overlapping uploads
   }
 
-  /**
-   * Check if getUserMedia is supported
-   */
+  /* ── Static helpers ─────────────────────────────────────────── */
+
   static isSupported() {
     return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
   }
 
-  /**
-   * Check if running in secure context (required for getUserMedia)
-   */
   static isSecureContext() {
-    return window.isSecureContext || window.location.protocol === 'https:' || 
-           window.location.hostname === 'localhost' || 
-           window.location.hostname === '127.0.0.1';
+    return (
+      window.isSecureContext ||
+      window.location.protocol === 'https:' ||
+      window.location.hostname === 'localhost' ||
+      window.location.hostname === '127.0.0.1'
+    );
   }
 
-  /**
-   * Initialize and start the camera
-   */
+  /* ── Lifecycle ──────────────────────────────────────────────── */
+
   async start() {
     if (this.isRunning) {
-      console.warn('Camera already running');
       return { success: false, error: 'already_running' };
     }
-
-    // Check browser support
     if (!BrowserCamera.isSupported()) {
-      return { 
-        success: false, 
-        error: 'getUserMedia not supported by this browser' 
-      };
+      return { success: false, error: 'getUserMedia not supported by this browser.' };
     }
-
-    // Check secure context
     if (!BrowserCamera.isSecureContext()) {
       return {
         success: false,
-        error: 'getUserMedia requires HTTPS or localhost. Current: ' + window.location.protocol
+        error: 'Camera requires HTTPS or localhost. Current: ' + window.location.protocol,
       };
     }
 
     try {
-      // Request camera permission
-      const constraints = {
+      this.stream = await navigator.mediaDevices.getUserMedia({
         video: {
-          width: { ideal: this.options.frameWidth },
+          width:  { ideal: this.options.frameWidth },
           height: { ideal: this.options.frameHeight },
           facingMode: this.options.facingMode,
-          frameRate: { ideal: this.options.frameRate }
+          frameRate: { ideal: this.options.frameRate },
         },
-        audio: false
-      };
+        audio: false,
+      });
 
-      this.stream = await navigator.mediaDevices.getUserMedia(constraints);
-      
-      // Create video element
+      /* ── Build video element ──────────────────────────────── */
       this.videoElement = document.createElement('video');
       this.videoElement.srcObject = this.stream;
       this.videoElement.autoplay = true;
-      this.videoElement.playsInline = true; // Important for iOS
+      this.videoElement.playsInline = true;
       this.videoElement.muted = true;
-      
-      // Wait for video to be ready
+
       await new Promise((resolve, reject) => {
         this.videoElement.onloadedmetadata = () => {
-          this.videoElement.play()
-            .then(resolve)
-            .catch(reject);
+          this.videoElement.play().then(resolve).catch(reject);
         };
         this.videoElement.onerror = reject;
+        // Safety timeout
+        setTimeout(() => reject(new Error('Video metadata timeout')), 10000);
       });
 
-      // Create canvas for frame capture
-      this.canvasElement = document.createElement('canvas');
-      this.canvasElement.width = this.options.frameWidth;
-      this.canvasElement.height = this.options.frameHeight;
-      this.canvasContext = this.canvasElement.getContext('2d');
+      /* ── Build off-screen capture canvas ─────────────────── */
+      this.captureCanvas = document.createElement('canvas');
+      this.captureCanvas.width  = this.options.frameWidth;
+      this.captureCanvas.height = this.options.frameHeight;
+      this.captureCtx = this.captureCanvas.getContext('2d');
+
+      /* ── Build visible overlay canvas ────────────────────── */
+      this.overlayCanvas = document.createElement('canvas');
+      this.overlayCanvas.width  = this.options.frameWidth;
+      this.overlayCanvas.height = this.options.frameHeight;
+      this.overlayCtx = this.overlayCanvas.getContext('2d');
 
       this.isRunning = true;
-      this.isPaused = false;
-
-      // Start sending frames
       this._startFrameCapture();
 
-      return { 
-        success: true, 
+      return {
+        success: true,
         videoElement: this.videoElement,
-        actualWidth: this.videoElement.videoWidth,
-        actualHeight: this.videoElement.videoHeight
+        overlayCanvas: this.overlayCanvas,
+        actualWidth:  this.videoElement.videoWidth,
+        actualHeight: this.videoElement.videoHeight,
       };
 
-    } catch (error) {
-      console.error('Camera start error:', error);
+    } catch (err) {
       this.stop();
-      
-      let errorMessage = 'Failed to access camera';
-      if (error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError') {
-        errorMessage = 'Camera permission denied. Please allow camera access.';
-      } else if (error.name === 'NotFoundError' || error.name === 'DevicesNotFoundError') {
-        errorMessage = 'No camera found on this device.';
-      } else if (error.name === 'NotReadableError' || error.name === 'TrackStartError') {
-        errorMessage = 'Camera is already in use by another application.';
-      } else if (error.name === 'OverconstrainedError') {
-        errorMessage = 'Camera does not support the requested settings.';
-      } else if (error.name === 'TypeError') {
-        errorMessage = 'Invalid camera constraints.';
-      }
-
-      return { success: false, error: errorMessage, errorObject: error };
+      let msg = 'Failed to access camera.';
+      if (err.name === 'NotAllowedError'  || err.name === 'PermissionDeniedError') msg = 'Camera permission denied. Please allow camera access in your browser.';
+      else if (err.name === 'NotFoundError'    || err.name === 'DevicesNotFoundError')  msg = 'No camera found on this device.';
+      else if (err.name === 'NotReadableError' || err.name === 'TrackStartError')       msg = 'Camera is in use by another application.';
+      else if (err.name === 'OverconstrainedError') msg = 'Camera does not support the requested settings.';
+      else if (err.message) msg = err.message;
+      return { success: false, error: msg, errorObject: err };
     }
   }
 
-  /**
-   * Stop the camera and release resources
-   */
   stop() {
     this.isRunning = false;
-    this.isPaused = false;
 
     if (this.frameInterval) {
       clearInterval(this.frameInterval);
       this.frameInterval = null;
     }
-
     if (this.stream) {
-      this.stream.getTracks().forEach(track => track.stop());
+      this.stream.getTracks().forEach(t => t.stop());
       this.stream = null;
     }
-
     if (this.videoElement) {
       this.videoElement.srcObject = null;
       this.videoElement = null;
     }
-
-    if (this.socket) {
-      this.socket.close();
-      this.socket = null;
-    }
-
-    console.log(`Camera ${this.cameraId} stopped`);
+    this.captureCanvas = null;
+    this.captureCtx    = null;
+    this.overlayCanvas = null;
+    this.overlayCtx    = null;
+    console.log(`BrowserCamera ${this.cameraId}: stopped`);
   }
 
-  /**
-   * Pause frame sending (but keep camera active)
-   */
-  pause() {
-    this.isPaused = true;
+  getStats() {
+    return {
+      isRunning:   this.isRunning,
+      frameCount:  this.frameCount,
+      frameRate:   this.options.frameRate,
+      facingMode:  this.options.facingMode,
+      videoWidth:  this.videoElement ? this.videoElement.videoWidth  : 0,
+      videoHeight: this.videoElement ? this.videoElement.videoHeight : 0,
+    };
   }
 
-  /**
-   * Resume frame sending
-   */
-  resume() {
-    this.isPaused = false;
+  /* ── Frame capture loop ─────────────────────────────────────── */
+
+  _startFrameCapture() {
+    const ms = 1000 / this.options.frameRate;
+    this.frameInterval = setInterval(() => this._captureAndUpload(), ms);
+    console.log(`BrowserCamera ${this.cameraId}: capturing at ${this.options.frameRate} fps`);
   }
 
-  /**
-   * Capture current frame and send to backend
-   */
-  _captureAndSendFrame() {
-    if (!this.isRunning || this.isPaused || !this.videoElement || !this.canvasContext) {
-      return;
-    }
+  _captureAndUpload() {
+    if (!this.isRunning || !this.videoElement || !this.captureCtx) return;
+    if (this._pendingUpload) return;   // skip frame if previous upload still in-flight
+
+    // Guard: video not ready yet
+    if (this.videoElement.readyState < 2) return;
 
     try {
-      // Draw current video frame to canvas
-      this.canvasContext.drawImage(
-        this.videoElement, 
-        0, 0, 
-        this.canvasElement.width, 
-        this.canvasElement.height
+      const vw = this.videoElement.videoWidth  || this.options.frameWidth;
+      const vh = this.videoElement.videoHeight || this.options.frameHeight;
+      this.captureCanvas.width  = vw;
+      this.captureCanvas.height = vh;
+      this.captureCtx.drawImage(this.videoElement, 0, 0, vw, vh);
+
+      this.captureCanvas.toBlob(
+        (blob) => {
+          if (blob && this.isRunning) {
+            this._pendingUpload = true;
+            this._uploadFrame(blob)
+              .finally(() => { this._pendingUpload = false; });
+            this.frameCount++;
+          }
+        },
+        'image/jpeg',
+        this.options.jpegQuality,
       );
-
-      // Convert canvas to JPEG blob
-      this.canvasElement.toBlob((blob) => {
-        if (blob && this.isRunning) {
-          this._sendFrameToBackend(blob);
-          this.frameCount++;
-          this.lastFrameTime = Date.now();
-        }
-      }, 'image/jpeg', 0.85);
-
-    } catch (error) {
-      console.error('Frame capture error:', error);
+    } catch (err) {
+      console.warn(`BrowserCamera ${this.cameraId}: capture error`, err);
     }
   }
 
-  /**
-   * Send frame to backend via HTTP POST
-   */
-  async _sendFrameToBackend(frameBlob) {
-    try {
-      const formData = new FormData();
-      formData.append('frame', frameBlob, 'frame.jpg');
-      formData.append('camera_id', this.cameraId);
-      formData.append('frame_number', this.frameCount);
-      formData.append('timestamp', Date.now());
+  async _uploadFrame(blob) {
+    const formData = new FormData();
+    formData.append('frame', blob, 'frame.jpg');
+    formData.append('frame_number', this.frameCount);
+    formData.append('timestamp', Date.now());
 
-      const response = await fetch(`/cameras/${this.cameraId}/upload_frame`, {
+    try {
+      const resp = await fetch(`/cameras/${this.cameraId}/upload_frame`, {
         method: 'POST',
         body: formData,
       });
 
-      if (!response.ok) {
-        console.error('Frame upload failed:', response.status, response.statusText);
+      if (!resp.ok) {
+        // Log occasionally to avoid spam
+        if (this.frameCount % 20 === 0) {
+          console.warn(`BrowserCamera ${this.cameraId}: upload HTTP ${resp.status}`);
+        }
+        return;
       }
 
-      const result = await response.json();
-      
-      // Update UI with detection results if provided
-      if (result.detections) {
-        this._updateDetectionUI(result.detections);
+      const data = await resp.json();
+
+      // Draw the annotated frame returned by the server onto the overlay canvas
+      if (data.annotated_jpeg && this.overlayCtx && this.isRunning) {
+        const img = new Image();
+        img.onload = () => {
+          if (!this.overlayCtx || !this.isRunning) return;
+          this.overlayCanvas.width  = img.naturalWidth  || this.options.frameWidth;
+          this.overlayCanvas.height = img.naturalHeight || this.options.frameHeight;
+          this.overlayCtx.drawImage(img, 0, 0);
+        };
+        img.src = 'data:image/jpeg;base64,' + data.annotated_jpeg;
       }
 
-    } catch (error) {
-      // Silently handle network errors to avoid console spam
-      if (this.frameCount % 50 === 0) { // Log every 50th error only
-        console.warn('Frame upload error (periodic log):', error.message);
+      // Update detection badges
+      if (data.detections) {
+        this._updateDetectionUI(data.detections);
+      }
+
+    } catch (err) {
+      if (this.frameCount % 50 === 0) {
+        console.warn(`BrowserCamera ${this.cameraId}: upload error`, err.message);
       }
     }
   }
 
-  /**
-   * Start interval-based frame capture
-   */
-  _startFrameCapture() {
-    const intervalMs = 1000 / this.options.frameRate;
-    
-    this.frameInterval = setInterval(() => {
-      this._captureAndSendFrame();
-    }, intervalMs);
+  /* ── Detection UI ───────────────────────────────────────────── */
 
-    console.log(`Frame capture started: ${this.options.frameRate} fps, interval: ${intervalMs}ms`);
-  }
-
-  /**
-   * Update detection UI elements (person count, motion badge)
-   */
   _updateDetectionUI(detections) {
     const personCount = detections.person_count || 0;
-    const motionDetected = detections.motion_active || false;
+    const motion      = detections.motion_active || false;
+    const objects     = detections.objects || [];
 
-    // Update person badge
-    const personsBadge = document.getElementById(`persons-badge-${this.cameraId}`);
-    const personsCount = document.getElementById(`persons-count-${this.cameraId}`);
-    if (personsBadge && personsCount) {
-      if (personCount > 0) {
-        personsCount.textContent = personCount;
-        personsBadge.classList.remove('d-none');
-      } else {
-        personsBadge.classList.add('d-none');
-      }
+    // ── Person count badge ────────────────────────────────────
+    const pBadge = document.getElementById(`persons-badge-${this.cameraId}`);
+    const pCount = document.getElementById(`persons-count-${this.cameraId}`);
+    if (pBadge && pCount) {
+      pCount.textContent = personCount;
+      pBadge.classList.toggle('d-none', personCount === 0);
     }
 
-    // Update motion badge
-    const motionBadge = document.getElementById(`motion-badge-${this.cameraId}`);
-    if (motionBadge) {
-      if (motionDetected) {
-        motionBadge.classList.remove('d-none');
-      } else {
-        motionBadge.classList.add('d-none');
-      }
+    // ── Motion badge ──────────────────────────────────────────
+    const mBadge = document.getElementById(`motion-badge-${this.cameraId}`);
+    if (mBadge) mBadge.classList.toggle('d-none', !motion);
+
+    // ── Per-object label list ─────────────────────────────────
+    // Renders actual class names (e.g. "Cell Phone 87%") from model.names.
+    // Targets an optional <div id="detections-list-{id}"> in the template.
+    const listEl = document.getElementById(`detections-list-${this.cameraId}`);
+    if (listEl && objects.length > 0) {
+      listEl.innerHTML = objects.map(obj => {
+        const pct   = Math.round(obj.confidence * 100);
+        // Format: "Cell Phone" from "cell phone", "Person" from "person"
+        const label = obj.class_name
+          .split(' ')
+          .map(w => w.charAt(0).toUpperCase() + w.slice(1))
+          .join(' ');
+        const badgeCls = obj.is_person
+          ? 'bg-success'
+          : (obj.source_model === 'yolo-world' ? 'bg-warning text-dark' : 'bg-info text-dark');
+        const srcTag = obj.source_model === 'yolo-world'
+          ? '<span class="badge bg-warning text-dark ms-1" style="font-size:.5rem">W</span>'
+          : '';
+        const title = `Source: ${obj.source_model || 'yolo11n'} · bbox: ${(obj.bbox || []).join(',')}`;
+        return `<span class="badge ${badgeCls} me-1 mb-1" title="${title}" style="font-size:.7rem">${label} ${pct}%${srcTag}</span>`;
+      }).join('');
+      listEl.style.display = 'flex';   // must be 'flex' not '' — inline style reverts to 'none'
+    } else if (listEl) {
+      listEl.innerHTML = '';
+      listEl.style.display = 'none';
+    }
+
+    // ── Object count badge ────────────────────────────────────
+    const oBadge = document.getElementById(`objects-badge-${this.cameraId}`);
+    if (oBadge) {
+      const worldCount = objects.filter(o => o.source_model === 'yolo-world').length;
+      if (objects.length > 0) {
+        oBadge.textContent = `${objects.length} obj`;
+        oBadge.title = `${objects.length} object(s) — ${worldCount} from YOLO-World`;
+        oBadge.classList.remove('d-none');
     }
   }
 
-  /**
-   * Switch between front and back camera (mobile)
-   */
+  /* ── Camera switching ───────────────────────────────────────── */
+
   async switchCamera() {
-    const newFacingMode = this.options.facingMode === 'user' ? 'environment' : 'user';
-    this.options.facingMode = newFacingMode;
-    
-    // Restart with new facing mode
+    this.options.facingMode = this.options.facingMode === 'user' ? 'environment' : 'user';
     this.stop();
-    await this.start();
+    return this.start();
   }
 
-  /**
-   * Get available camera devices
-   */
   static async getDevices() {
-    if (!BrowserCamera.isSupported()) {
-      return [];
-    }
-
+    if (!BrowserCamera.isSupported()) return [];
     try {
-      const devices = await navigator.mediaDevices.enumerateDevices();
-      return devices.filter(device => device.kind === 'videoinput');
-    } catch (error) {
-      console.error('Error enumerating devices:', error);
+      const devs = await navigator.mediaDevices.enumerateDevices();
+      return devs.filter(d => d.kind === 'videoinput');
+    } catch (e) {
       return [];
     }
-  }
-
-  /**
-   * Get current camera stats
-   */
-  getStats() {
-    return {
-      isRunning: this.isRunning,
-      isPaused: this.isPaused,
-      frameCount: this.frameCount,
-      lastFrameTime: this.lastFrameTime,
-      frameRate: this.options.frameRate,
-      facingMode: this.options.facingMode,
-      videoWidth: this.videoElement ? this.videoElement.videoWidth : 0,
-      videoHeight: this.videoElement ? this.videoElement.videoHeight : 0,
-    };
   }
 }
 
-// Export for use in other scripts
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = BrowserCamera;
 }

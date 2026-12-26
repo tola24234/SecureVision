@@ -21,6 +21,7 @@
 const STATS_INTERVAL_MS  = 4000;
 const ALERTS_INTERVAL_MS = 4000;
 const STATUS_INTERVAL_MS = 3000;
+const HIST_INTERVAL_MS   = 5000;
 
 // Store active browser camera instances
 const browserCameras = {};
@@ -230,6 +231,11 @@ function setRunning(cameraId, running) {
     if (pBadge) pBadge.classList.add('d-none');
     const mBadge = document.getElementById(`motion-badge-${cameraId}`);
     if (mBadge) mBadge.classList.add('d-none');
+    // Clear detection labels and object count badge
+    const detList = document.getElementById(`detections-list-${cameraId}`);
+    if (detList) { detList.innerHTML = ''; }
+    const oBadge = document.getElementById(`objects-badge-${cameraId}`);
+    if (oBadge) oBadge.classList.add('d-none');
   }
 }
 
@@ -346,6 +352,79 @@ function fetchCameraStatuses() {
           else mBadge.classList.add('d-none');
         }
 
+        // Study-object badge (22-class custom YOLO model)
+        const sBadge = document.getElementById(`study-badge-${cameraId}`);
+        if (sBadge) {
+          const studyCount = (info.study_object_count != null)
+            ? info.study_object_count
+            : (info.detections || []).filter(d => d.source_model === 'study').length;
+          if (info.is_running && studyCount > 0) {
+            sBadge.textContent = `${studyCount} study`;
+            sBadge.title = `${studyCount} object(s) from the 22-class study model`;
+            sBadge.classList.remove('d-none');
+          } else {
+            sBadge.classList.add('d-none');
+          }
+        }
+
+        // EXPERIMENTAL behavior badge (display-only — never an alert)
+        const bBadge = document.getElementById(`behavior-badge-${cameraId}`);
+        if (bBadge) {
+          const bres = info.behavior && info.behavior.result;
+          if (info.is_running && bres && bres.available) {
+            bBadge.textContent = `AI: ${bres.label} ${Math.round((bres.confidence || 0) * 100)}%`;
+            bBadge.classList.remove('d-none');
+          } else {
+            bBadge.classList.add('d-none');
+          }
+        }
+
+        // Per-detection label list — shows actual class names from the model
+        const detList = document.getElementById(`detections-list-${cameraId}`);
+        if (detList) {
+          const dets = info.detections || [];
+          if (info.is_running && dets.length > 0) {
+            detList.innerHTML = dets.map(d => {
+              const pct   = Math.round(d.confidence * 100);
+              const label = d.class_name
+                .split(' ')
+                .map(w => w.charAt(0).toUpperCase() + w.slice(1))
+                .join(' ');
+              const cls = d.is_person
+                ? 'bg-success'
+                : (d.source_model === 'yolo-world' ? 'bg-warning text-dark'
+                  : (d.source_model === 'study' ? 'bg-primary' : 'bg-info text-dark'));
+              const srcTag = d.source_model === 'yolo-world'
+                ? '<span class="badge bg-warning text-dark ms-1" style="font-size:.5rem">W</span>'
+                : (d.source_model === 'study'
+                  ? '<span class="badge bg-primary ms-1" style="font-size:.5rem">S</span>'
+                  : '');
+              const title = `Source: ${d.source_model || 'yolo11n'} · bbox: ${(d.bbox || []).join(',')}`;
+              return `<span class="badge ${cls} me-1 mb-1" title="${title}" style="font-size:.68rem">${label} ${pct}%${srcTag}</span>`;
+            }).join('');
+            detList.style.display = 'flex';   // must be 'flex' not '' — inline style would revert to 'none'
+          } else {
+            detList.innerHTML = '';
+            detList.style.display = 'none';
+          }
+        }
+
+        // Object count badge (non-person objects)
+        const oBadge = document.getElementById(`objects-badge-${cameraId}`);
+        if (oBadge) {
+          const dets = info.detections || [];
+          const total = (info.object_count != null) ? info.object_count : dets.length;
+          if (info.is_running && total > 0) {
+            const worldCount = dets.filter(d => d.source_model === 'yolo-world').length;
+            const studyCount = dets.filter(d => d.source_model === 'study').length;
+            oBadge.textContent = `${total} obj`;
+            oBadge.title = `${total} object(s) — ${worldCount} from YOLO-World, ${studyCount} from the study model`;
+            oBadge.classList.remove('d-none');
+          } else {
+            oBadge.classList.add('d-none');
+          }
+        }
+
         // Recording badge + buttons
         setRecordingUI(cameraId, info.is_recording, info.recording_elapsed || 0);
       }
@@ -361,10 +440,58 @@ function fetchStats() {
     .then(d => {
       setText('stat-active-cameras', d.active_cameras);
       setText('stat-persons',        d.persons_detected);
+      setText('stat-objects',         d.objects_detected ?? 0);
+      setText('stat-study-objects',  d.study_objects_detected ?? 0);
       setText('stat-total-events',   d.total_events);
       setText('stat-unreviewed',     d.unreviewed_events);
       setText('stat-recordings',     d.total_recordings);
       setText('stat-active-recs',    d.active_recordings);
+    })
+    .catch(() => {});
+}
+
+/* ── Detection history (hybrid YOLO11n + YOLO-World) ────────────────── */
+
+function fetchDetectionHistory() {
+  fetch('/api/detections/history?limit=12')
+    .then(r => r.json())
+    .then(d => {
+      const list  = document.getElementById('det-history-list');
+      const empty = document.getElementById('det-history-empty');
+      const count = document.getElementById('det-history-count');
+      if (!list) return;
+      if (count) count.textContent = d.total ?? d.count ?? 0;
+      const rows = d.detections || [];
+      if (!rows.length) {
+        list.innerHTML = '';
+        if (empty) empty.style.display = '';
+        return;
+      }
+      if (empty) empty.style.display = 'none';
+      list.innerHTML = rows.map(r => {
+        const pct    = Math.round((r.confidence || 0) * 100);
+        const isPerson = (r.class_name || '').toLowerCase() === 'person';
+        const isWorld = r.source_model === 'yolo-world';
+        const isStudy = r.source_model === 'study';
+        const cls   = isPerson ? 'bg-success'
+                    : (isWorld ? 'bg-warning text-dark'
+                    : (isStudy ? 'bg-primary' : 'bg-info text-dark'));
+        const srcBadge = isWorld
+          ? '<span class="badge bg-warning text-dark" style="font-size:.55rem">W</span>'
+          : (isStudy
+            ? '<span class="badge bg-primary" style="font-size:.55rem">S</span>'
+            : '<span class="badge bg-secondary" style="font-size:.55rem">C</span>');
+        const label = (r.class_name || 'object')
+          .split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+        const ts = (r.timestamp || '').replace('T', ' ').slice(5, 16);
+        const cam = r.camera_name ? escHtml(r.camera_name) : 'camera';
+        return `
+          <div class="d-flex gap-2 align-items-center px-3 py-1"
+               style="border-bottom:1px solid rgba(255,255,255,0.05)">
+            <span class="badge ${cls}" style="font-size:.62rem">${escHtml(label)} ${pct}%</span>
+            <span class="text-secondary flex-grow-1 text-truncate" style="font-size:.68rem">${srcBadge} ${cam} · ${ts}</span>
+          </div>`;
+      }).join('');
     })
     .catch(() => {});
 }
@@ -443,14 +570,52 @@ function showToast(type, message) {
   new bootstrap.Toast(document.getElementById(id), { delay: 4000 }).show();
 }
 
+/* ── EXPERIMENTAL behavior-classification panel (display-only) ───── */
+
+function fetchBehaviorPanel() {
+  fetch('/api/cameras/status')
+    .then(r => r.json())
+    .then(statusMap => {
+      const list  = document.getElementById('behavior-list');
+      const empty = document.getElementById('behavior-empty');
+      if (!list) return;
+      const rows = Object.entries(statusMap)
+        .filter(([, info]) => info && info.is_running && info.behavior && info.behavior.result)
+        .map(([camId, info]) => ({ camId, info }));
+      if (!rows.length) {
+        list.innerHTML = '';
+        if (empty) empty.style.display = '';
+        return;
+      }
+      if (empty) empty.style.display = 'none';
+      list.innerHTML = rows.map(({ camId, info }) => {
+        const r = info.behavior.result;
+        const pct = Math.round((r.confidence || 0) * 100);
+        const cam = info.camera_name ? escHtml(info.camera_name) : `camera ${camId}`;
+        const badgeCls = r.label === 'aggressive' ? 'bg-danger' : 'bg-success';
+        return `
+          <div class="d-flex gap-2 align-items-center px-3 py-1"
+               style="border-bottom:1px solid rgba(255,255,255,0.05)">
+            <span class="badge ${badgeCls}" style="font-size:.62rem">EXPERIMENTAL · ${escHtml(r.label)} ${pct}%</span>
+            <span class="text-secondary flex-grow-1 text-truncate" style="font-size:.68rem">${cam}</span>
+          </div>`;
+      }).join('');
+    })
+    .catch(() => {});
+}
+
 /* ── Initialization ──────────────────────────────────────────────── */
 
 document.addEventListener('DOMContentLoaded', () => {
   fetchStats();
   fetchAlerts();
   fetchCameraStatuses();
+  fetchDetectionHistory();
+  fetchBehaviorPanel();
 
   setInterval(fetchStats,          STATS_INTERVAL_MS);
   setInterval(fetchAlerts,         ALERTS_INTERVAL_MS);
   setInterval(fetchCameraStatuses, STATUS_INTERVAL_MS);
+  setInterval(fetchDetectionHistory, HIST_INTERVAL_MS);
+  setInterval(fetchBehaviorPanel, STATUS_INTERVAL_MS);
 });

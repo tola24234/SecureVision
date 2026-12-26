@@ -6,7 +6,16 @@ import logging
 from datetime import datetime
 from typing import List, Optional
 
-from .models import Camera, EventRecord, Recording, RestrictedZone, SystemSetting, User, db
+from .models import (
+    Camera,
+    EventRecord,
+    ObjectDetectionRecord,
+    Recording,
+    RestrictedZone,
+    SystemSetting,
+    User,
+    db,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -112,7 +121,7 @@ def count_events(
 
 
 def mark_reviewed(event_id: int, notes: str = "") -> Optional[EventRecord]:
-    record = EventRecord.query.get(event_id)
+    record = db.session.get(EventRecord, event_id)
     if record:
         record.reviewed_status = True
         record.notes = notes
@@ -121,7 +130,7 @@ def mark_reviewed(event_id: int, notes: str = "") -> Optional[EventRecord]:
 
 
 def delete_event(event_id: int) -> bool:
-    record = EventRecord.query.get(event_id)
+    record = db.session.get(EventRecord, event_id)
     if record:
         db.session.delete(record)
         db.session.commit()
@@ -136,6 +145,59 @@ def delete_events_before(cutoff: datetime) -> int:
 
 
 # ------------------------------------------------------------------
+# Object detection history (hybrid pipeline)
+# ------------------------------------------------------------------
+
+def save_detection_rows(
+    camera_id: int,
+    detections,
+    timestamp: Optional[datetime] = None,
+) -> int:
+    """
+    Persist one row per Detection in a single commit.
+
+    Called from the monitoring thread via the app-context callback; any
+    failure is swallowed by the caller so camera sessions never crash.
+    """
+    ts = timestamp or datetime.utcnow()
+    rows = []
+    for d in detections:
+        rows.append(ObjectDetectionRecord(
+            camera_id=camera_id,
+            class_name=str(getattr(d, "class_name", "object"))[:128],
+            class_id=int(getattr(d, "class_id", 0) or 0),
+            confidence=float(getattr(d, "confidence", 0.0) or 0.0),
+            source_model=str(getattr(d, "source_model", "yolo11n"))[:32],
+            bbox_x1=int(getattr(d, "x1", 0) or 0),
+            bbox_y1=int(getattr(d, "y1", 0) or 0),
+            bbox_x2=int(getattr(d, "x2", 0) or 0),
+            bbox_y2=int(getattr(d, "y2", 0) or 0),
+            timestamp=ts,
+        ))
+    if rows:
+        db.session.add_all(rows)
+        db.session.commit()
+    return len(rows)
+
+
+def get_recent_detections(
+    camera_id: Optional[int] = None,
+    limit: int = 100,
+) -> List[ObjectDetectionRecord]:
+    query = ObjectDetectionRecord.query.order_by(ObjectDetectionRecord.timestamp.desc())
+    if camera_id is not None:
+        query = query.filter_by(camera_id=camera_id)
+    return query.limit(max(1, min(limit, 500))).all()
+
+
+def count_detection_rows(camera_id: Optional[int] = None) -> int:
+    query = ObjectDetectionRecord.query
+    if camera_id is not None:
+        query = query.filter_by(camera_id=camera_id)
+    return query.count()
+
+
+# ------------------------------------------------------------------
 # Camera helpers
 # ------------------------------------------------------------------
 
@@ -144,7 +206,7 @@ def get_all_cameras() -> List[Camera]:
 
 
 def get_camera(camera_id: int) -> Optional[Camera]:
-    return Camera.query.get(camera_id)
+    return db.session.get(Camera, camera_id)
 
 
 def create_camera(name: str, source: str, location_label: str = "") -> Camera:
@@ -155,7 +217,7 @@ def create_camera(name: str, source: str, location_label: str = "") -> Camera:
 
 
 def update_camera(camera_id: int, **kwargs) -> Optional[Camera]:
-    cam = Camera.query.get(camera_id)
+    cam = db.session.get(Camera, camera_id)
     if cam:
         for key, val in kwargs.items():
             if hasattr(cam, key):
@@ -165,7 +227,7 @@ def update_camera(camera_id: int, **kwargs) -> Optional[Camera]:
 
 
 def disable_camera(camera_id: int) -> bool:
-    cam = Camera.query.get(camera_id)
+    cam = db.session.get(Camera, camera_id)
     if cam:
         cam.enabled = False
         db.session.commit()
@@ -189,7 +251,7 @@ def save_zone(camera_id: int, name: str, polygon_json: str) -> RestrictedZone:
 
 
 def delete_zone(zone_id: int) -> bool:
-    zone = RestrictedZone.query.get(zone_id)
+    zone = db.session.get(RestrictedZone, zone_id)
     if zone:
         db.session.delete(zone)
         db.session.commit()
@@ -246,7 +308,7 @@ def finish_recording(
     thumbnail: str,
     file_size_bytes: int,
 ) -> Optional[Recording]:
-    rec = Recording.query.get(recording_id)
+    rec = db.session.get(Recording, recording_id)
     if rec:
         rec.ended_at = ended_at
         rec.duration_seconds = duration_seconds
@@ -283,12 +345,12 @@ def count_recordings(
 
 
 def get_recording(recording_id: int) -> Optional[Recording]:
-    return Recording.query.get(recording_id)
+    return db.session.get(Recording, recording_id)
 
 
 def delete_recording_record(recording_id: int) -> Optional[Recording]:
     """Remove the DB row; the caller must delete the file."""
-    rec = Recording.query.get(recording_id)
+    rec = db.session.get(Recording, recording_id)
     if rec:
         db.session.delete(rec)
         db.session.commit()

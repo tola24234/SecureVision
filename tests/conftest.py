@@ -15,12 +15,18 @@ def app():
     from app import app as flask_app
     flask_app.config.update(
         TESTING=True,
-        SQLALCHEMY_DATABASE_URI="sqlite:///:memory:",
         SECRET_KEY="test-secret",
         WTF_CSRF_ENABLED=False,
     )
     from database.database import init_db
-    init_db(flask_app)
+    try:
+        init_db(flask_app)
+    except RuntimeError:
+        # The Flask app was already initialised with this SQLAlchemy
+        # instance at import time (module-level init_db in app.py).
+        # Re-registering raises; the existing registration is exactly
+        # what the tests should exercise.
+        pass
     return flask_app
 
 

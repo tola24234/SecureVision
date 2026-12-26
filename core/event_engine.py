@@ -91,7 +91,7 @@ class EventEngine:
                     zone_name=zone.name,
                     zone_id=zone.zone_id,
                     description=(
-                        f"Person detected inside configured restricted zone "
+                        f"{det.class_name.capitalize()} detected inside restricted zone "
                         f"'{zone.name}' (confidence {det.confidence:.2f})."
                     ),
                     point_x=foot[0],

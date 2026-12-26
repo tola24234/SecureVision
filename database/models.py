@@ -54,6 +54,7 @@ class Camera(db.Model):
     zones = db.relationship("RestrictedZone", backref="camera", lazy="dynamic")
     events = db.relationship("EventRecord", backref="camera", lazy="dynamic")
     recordings = db.relationship("Recording", backref="camera", lazy="dynamic")
+    detections = db.relationship("ObjectDetectionRecord", backref="camera", lazy="dynamic")
 
     def __repr__(self):
         return f"<Camera {self.name} source={self.source}>"
@@ -102,6 +103,49 @@ class EventRecord(db.Model):
 
     def __repr__(self):
         return f"<Event {self.event_type} camera={self.camera_id} {self.timestamp}>"
+
+
+class ObjectDetectionRecord(db.Model):
+    """
+    One persisted object detection snapshot row (hybrid pipeline).
+
+    Additive table — existing events/recordings/zones tables are untouched.
+    Rows are written by MonitoringService at a throttled interval (only when
+    detections exist), so the history grows slowly and stays queryable.
+    """
+    __tablename__ = "object_detections"
+
+    id = db.Column(db.Integer, primary_key=True)
+    camera_id = db.Column(db.Integer, db.ForeignKey("cameras.id"), nullable=False, index=True)
+    class_name = db.Column(db.String(128), nullable=False)
+    class_id = db.Column(db.Integer, default=0)
+    confidence = db.Column(db.Float, nullable=False, default=0.0)
+    # "yolo11n" | "custom" | "yolo-world"
+    source_model = db.Column(db.String(32), nullable=False, default="yolo11n")
+    # Bounding box in processed-frame coordinates (640-px wide space)
+    bbox_x1 = db.Column(db.Integer, default=0)
+    bbox_y1 = db.Column(db.Integer, default=0)
+    bbox_x2 = db.Column(db.Integer, default=0)
+    bbox_y2 = db.Column(db.Integer, default=0)
+    timestamp = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+
+    def to_dict(self):
+        cam_name = self.camera.name if self.camera else ""
+        return {
+            "id": self.id,
+            "camera_id": self.camera_id,
+            "camera_name": cam_name,
+            "class_name": self.class_name,
+            "class_id": self.class_id,
+            "confidence": round(self.confidence, 3),
+            "source_model": self.source_model,
+            "bbox": [self.bbox_x1, self.bbox_y1, self.bbox_x2, self.bbox_y2],
+            "timestamp": self.timestamp.isoformat(timespec="seconds") if self.timestamp else "",
+        }
+
+    def __repr__(self):
+        return (f"<ObjectDetection cam={self.camera_id} {self.class_name} "
+                f"{self.source_model} {self.confidence:.2f}>")
 
 
 class Recording(db.Model):

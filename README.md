@@ -23,6 +23,9 @@ The application provides the following default administrator credentials for acc
 
 - **Real-Time Video Monitoring:** Supports webcams, video files, and RTSP camera streams.
 - **AI Person Detection:** Uses YOLO11n for person detection and confidence estimation.
+- **Study-Object Detection:** Custom-trained 22-class YOLO11n model detects study-related objects (laptop, pen, water bottle, iPad, …).
+- **Open-Vocabulary Detection:** Optional YOLO-World side model adds extra object classes on top of the base model.
+- **Experimental Behavior Classification:** A ResNet18 classifier labels frames aggressive / non_aggressive. Display-only and always marked EXPERIMENTAL — see the model table below.
 - **Restricted Zone Monitoring:** Polygon-based zone configuration and entry detection.
 - **Motion Detection:** OpenCV MOG2-based background subtraction.
 - **Automated Alerts:** Notifications for restricted-zone entry, motion events, and camera disconnections.
@@ -39,7 +42,7 @@ The application provides the following default administrator credentials for acc
 | Programming Language | Python |
 | Backend Framework | Flask |
 | Computer Vision | OpenCV |
-| Deep Learning | Ultralytics YOLO11n |
+| Deep Learning | Ultralytics YOLO11n, YOLO-World, PyTorch ResNet18 |
 | Database | SQLite / PostgreSQL |
 | ORM | SQLAlchemy |
 | Frontend | HTML5, CSS3, JavaScript |
@@ -47,6 +50,75 @@ The application provides the following default administrator credentials for acc
 | Data Visualization | Chart.js |
 | Authentication | Flask Sessions, Werkzeug |
 | Testing | Pytest |
+
+## 🧠 Trained Models
+
+All trained weights live in the `models/` directory and are stored with
+**Git LFS** (patterns `models/*.pt` and `models/*.pth`). After cloning:
+
+```bash
+git lfs install
+git lfs pull
+```
+
+Each model is loaded exactly once per application run and can be
+enabled/disabled independently. See [`models/README.md`](models/README.md)
+for the full manifest: file sizes, SHA-256 checksums and complete class
+lists.
+
+| File | Architecture | Classes | Purpose | Default |
+|---|---|---|---|---|
+| `models/best.pt` | YOLO11n (detect) | 11 — person, car, motorcycle, bus, truck, bicycle, train, boat, backpack, handbag, suitcase | Person/vehicle security detection. Selected as the base model when `USE_CUSTOM_MODEL=true` | optional base model |
+| `models/best (3).pt` | YOLO11n (detect) | 22 — Apple-Pencil, Bag, Calculator, Charging-cable, Earphones, Glasses, Keyboard, Keys, Laptop, Lecture-notes, Markers, Mobile phone, Mouse, PC, Pen, Screen, StudentID_card, Wallet, Watch, Water bottle, iPad-Air, iPad-Pro | Study-related object detection. **Contains no `person` class** — person/vehicle detection always stays with the base model | enabled |
+| `models/resnet18_behavior_classifier.pth` | torchvision ResNet18, `fc` → 2 outputs | aggressive (0), non_aggressive (1) | Experimental frame-level behavior classification | enabled (display-only) |
+| `models/best (1).pt` | — | — | Byte-for-byte duplicate of `models/best.pt` (SHA-256 identical). Not loaded — the application never loads duplicate weights | not loaded |
+
+The base detector is either `yolo11n.pt` (80 COCO classes, default) or
+`models/best.pt` (11 classes, custom-trained). Both include `person`, so
+person counting and restricted-zone alerts keep working with either choice.
+Detections from the additional models are merged with IoU-based duplicate
+suppression; boxes are tagged with their source (base / `W` YOLO-World /
+`S` study model).
+
+### Experimental ResNet18 behavior classifier — limitations
+
+- Trained on **only 11 videos**, so it is neither reliable nor production-ready.
+- Predictions are displayed with an explicit `BEHAVIOR (EXPERIMENTAL)` label
+  on streams, and in a separate dashboard panel marked EXPERIMENTAL.
+- It **never** triggers alerts, events, recordings, or any other security
+  action. A predicted `aggressive` label is not confirmed aggression.
+- The classifier runs on a throttled frame interval (default every 25th
+  processed frame) to preserve CPU/GPU headroom for detection and recording.
+- Class mapping is read from the checkpoint (`class_mapping`), and inference
+  uses 224×224 input with ImageNet normalization.
+
+## ⚙️ Model Configuration
+
+Model behaviour is controlled from `.env` (startup defaults) and the
+Settings page (live overrides persisted in the database).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `YOLO_MODEL_PATH` | `yolo11n.pt` | Pretrained base detector |
+| `YOLO_CUSTOM_MODEL_PATH` | `models/best.pt` | Custom 11-class base detector |
+| `USE_CUSTOM_MODEL` | `false` | `true` selects the custom base model at startup |
+| `YOLO_IMGSZ` / `YOLO_DEVICE` | `416` / `cpu` | YOLO inference size and device (`cpu`, `cuda`, `auto`) |
+| `YOLO_WORLD_ENABLED` | `true` | Enables the YOLO-World open-vocabulary side model |
+| `YOLO_WORLD_CONFIDENCE` | `0.20` | YOLO-World confidence threshold |
+| `YOLO_WORLD_INTERVAL` | `5` | Run YOLO-World every N-th frame |
+| `STUDY_MODEL_PATH` | `models/best (3).pt` | 22-class study-object model weights |
+| `STUDY_MODEL_ENABLED` | `true` | Enables study-object detection |
+| `STUDY_MODEL_CONFIDENCE` | `0.35` | Study-model confidence threshold |
+| `STUDY_MODEL_INTERVAL` | `5` | Run the study model every N-th frame |
+| `BEHAVIOR_MODEL_PATH` | `models/resnet18_behavior_classifier.pth` | ResNet18 checkpoint |
+| `BEHAVIOR_ENABLED` | `true` | Enables the experimental classifier (display-only) |
+| `BEHAVIOR_INTERVAL` | `25` | Classify every N-th processed frame |
+
+Enable/disable at runtime: **Settings** page → *Study-Object Detection* and
+*Behavior Classification (ResNet18)* toggles. The base YOLO model is switched
+from the same page (or `POST /api/model/switch`). Missing model files or load
+errors are logged, reported on the Settings page as *unavailable*, and
+degrade gracefully — monitoring continues with the remaining models.
 
 ## 💻 Local Installation
 
@@ -58,9 +130,14 @@ The application provides the following default administrator credentials for acc
 
 ### 1. Clone the Repository
 
+Git LFS is required before cloning so the trained weights in `models/`
+are fetched as binaries instead of pointer stubs:
+
 ```bash
+git lfs install
 git clone https://github.com/tola24234/SecureVision.git
 cd SecureVision
+git lfs pull
 ```
 
 ### 2. Create a Virtual Environment
@@ -130,6 +207,17 @@ Run the automated test suite:
 ```bash
 pytest tests/ -v
 ```
+
+The suite covers model loading and class-name verification for all three
+trained components, image and video inference, webcam probing, zone/motion/
+event/recording behaviour, and the Flask dashboard/API endpoints. See
+`tests/test_model_integration.py` for the model-integration tests.
+
+Component-level verification harnesses committed with the repo
+(`diag_models.py`, `diag_full_pipeline.py`, `diag_hybrid_e2e.py`,
+`diag_e2e_app.py`) run against a locally started server where noted in
+their docstrings. Other `diag_*.py` files are local scratch and excluded
+from version control.
 
 ## 🌍 Deployment
 

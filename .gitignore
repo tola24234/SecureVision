@@ -77,6 +77,23 @@ logs/
 *.p12
 *.pfx
 
+# ── Personal documents / unrelated local content ───────────────────
+Documents/
+
+# ── Local diagnostic scratch outputs ───────────────────────────────
+diag_out/
+
+# ── Local-only diagnostic scripts ─────────────────────────────────
+# Four portable harnesses are force-added and committed despite this
+# pattern: diag_models.py, diag_full_pipeline.py, diag_hybrid_e2e.py,
+# diag_e2e_app.py. Everything else under diag_*.py is scratch.
+diag_*.py
+test_pretrained.py
+test_pretrained_camera.py
+
+# ── Cached CLIP / YOLO-World assets ───────────────────────────────
+weights/
+
 # ── Local test scripts (temporary, not application code) ─────────
-camera_test.py
 test_cam_delete.py
+camera_test.py

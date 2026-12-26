@@ -27,13 +27,68 @@
         Detection
       </div>
       <div class="settings-section-body">
+
+        <!-- ── Model selection ──────────────────────────────────── -->
         <div class="settings-field">
-          <label class="form-label">
-            YOLO Confidence Threshold
-            <span class="ms-2 fw-normal" style="color:var(--c-text3); font-size:.75rem">
-              current: <strong id="conf-display" style="color:var(--c-text)">{{ confidence_threshold }}</strong>
-            </span>
+          <label class="form-label d-flex align-items-center gap-2">
+            YOLO Model
+            {% if model_info.loaded %}
+            <span class="badge bg-success" style="font-size:.65rem">loaded</span>
+            {% else %}
+            <span class="badge bg-secondary" style="font-size:.65rem">lazy-load</span>
+            {% endif %}
           </label>
+
+          <div class="d-flex flex-column gap-2">
+            <!-- Custom model option -->
+            <label class="d-flex align-items-start gap-3 p-3 rounded"
+                   style="background:rgba(255,255,255,.03); border:1px solid var(--c-border); cursor:pointer">
+              <input type="radio" name="active_model" value="custom" class="form-check-input mt-1 flex-shrink-0"
+                     {% if active_model == 'custom' %}checked{% endif %} />
+              <div>
+                <div style="font-size:.84rem; font-weight:500">
+                  Custom Model
+                  <span class="badge bg-warning text-dark ms-1" style="font-size:.6rem">Default</span>
+                </div>
+                <div class="form-text mb-1">
+                  File: <code>models/best.pt</code> &mdash; 11 classes (person, car, motorcycle, bus,
+                  truck, bicycle, train, boat, backpack, handbag, suitcase)
+                </div>
+                <div class="form-text">Filter: <strong>all 11 classes</strong> displayed with labels; person counting unaffected</div>
+              </div>
+            </label>
+
+            <!-- Pretrained model option -->
+            <label class="d-flex align-items-start gap-3 p-3 rounded"
+                   style="background:rgba(255,255,255,.03); border:1px solid var(--c-border); cursor:pointer">
+              <input type="radio" name="active_model" value="pretrained" class="form-check-input mt-1 flex-shrink-0"
+                     {% if active_model == 'pretrained' %}checked{% endif %} />
+              <div>
+                <div style="font-size:.84rem; font-weight:500">Pretrained Model (YOLO11n)</div>
+                <div class="form-text mb-1">
+                  File: <code>yolo11n.pt</code> &mdash; 80 COCO classes including mobile phones,
+                  laptops, bags, vehicles and more
+                </div>
+                <div class="form-text">Filter: <strong>all supported classes</strong> displayed with labels</div>
+              </div>
+            </label>
+          </div>
+
+          {% if model_info.loaded %}
+          <div class="form-text mt-2">
+            Currently loaded: <strong>{{ model_info.path.split('/')[-1].split('\\')[-1] }}</strong>
+            &mdash; {{ model_info.num_classes }} classes &mdash; mode: <strong>{{ model_info.mode }}</strong>
+          </div>
+          {% endif %}
+          <div class="form-text text-warning mt-1">
+            <i class="bi bi-info-circle me-1"></i>
+            Switching models briefly interrupts detection. Only one model is kept in memory.
+          </div>
+        </div>
+        <!-- ── end model selection ───────────────────────────────── -->
+
+        <div class="settings-field">
+          <label class="form-label">YOLO Confidence Threshold</label>
           <div class="d-flex gap-2 align-items-center">
             <input type="range" class="form-range flex-grow-1"
                    id="conf-range" min="0.10" max="0.99" step="0.01"
@@ -50,7 +105,178 @@
           {% if errors.confidence_threshold %}
             <div class="invalid-feedback d-block">{{ errors.confidence_threshold }}</div>
           {% else %}
-            <div class="form-text">0.10 (most detections) → 0.99 (only high-confidence). Default: 0.45</div>
+            <div class="form-text">0.10 (most detections) → 0.99 (only high-confidence). Default: 0.30</div>
+          {% endif %}
+        </div>
+
+        <!-- ── Hybrid: YOLO-World open vocabulary ───────────────────── -->
+        <div class="settings-field">
+          <label class="form-label d-flex align-items-center gap-2">
+            YOLO-World Additional Vocabulary
+            {% if model_info.world and model_info.world.loaded %}
+              <span class="badge bg-success" style="font-size:.65rem">loaded</span>
+            {% elif model_info.world and model_info.world.available == false %}
+              <span class="badge bg-danger" style="font-size:.65rem">unavailable</span>
+            {% else %}
+              <span class="badge bg-secondary" style="font-size:.65rem">lazy-load</span>
+            {% endif %}
+          </label>
+          <div class="d-flex align-items-center gap-3 p-3 rounded mb-2"
+               style="background:rgba(255,255,255,.03); border:1px solid var(--c-border)">
+            <div class="form-check form-switch mb-0">
+              <input class="form-check-input" type="checkbox" role="switch"
+                     name="world_enabled" id="world-enabled-toggle"
+                     {% if world_enabled %}checked{% endif %} />
+            </div>
+            <label class="form-check-label mb-0" for="world-enabled-toggle" style="cursor:pointer">
+              <div style="font-size:.84rem; font-weight:500">Enable YOLO-World objects</div>
+              <div class="form-text mb-0">Extra classes (pen, pencil, toothbrush, …) on top of the 80 COCO classes</div>
+            </label>
+          </div>
+          <textarea name="world_classes" rows="3" class="form-control form-control-sm"
+                    placeholder="comma-separated words, e.g. pen,pencil,toothbrush">{{ world_classes }}</textarea>
+          <div class="form-text">Comma-separated words (max 60). Applies on save (text prompts re-embed once).</div>
+          {% if errors.world_classes %}
+            <div class="invalid-feedback d-block">{{ errors.world_classes }}</div>
+          {% endif %}
+          <div class="row g-2 mt-2">
+            <div class="col-6">
+              <label class="form-label" style="font-size:.78rem">World confidence</label>
+              <input type="number" name="world_confidence" step="0.01" min="0.05" max="0.95"
+                     value="{{ world_confidence }}"
+                     class="form-control form-control-sm {% if errors.world_confidence %}is-invalid{% endif %}" />
+              {% if errors.world_confidence %}
+                <div class="invalid-feedback d-block">{{ errors.world_confidence }}</div>
+              {% endif %}
+            </div>
+            <div class="col-6">
+              <label class="form-label" style="font-size:.78rem">World interval (frames)</label>
+              <input type="number" name="world_interval" step="1" min="1" max="60"
+                     value="{{ world_interval }}"
+                     class="form-control form-control-sm {% if errors.world_interval %}is-invalid{% endif %}" />
+              {% if errors.world_interval %}
+                <div class="invalid-feedback d-block">{{ errors.world_interval }}</div>
+              {% endif %}
+            </div>
+          </div>
+          {% if model_info.world and model_info.world.vocabulary %}
+          <div class="form-text mt-1">
+            Active vocabulary: {{ model_info.world.vocabulary | join(', ') }}
+          </div>
+          {% endif %}
+        </div>
+
+        <!-- ── Study-object model (22 classes) ─────────────────────── -->
+        <div class="settings-field">
+          <label class="form-label d-flex align-items-center gap-2">
+            Study-Object Detection (custom YOLO11n)
+            {% if model_info.study and model_info.study.loaded %}
+              <span class="badge bg-success" style="font-size:.65rem">loaded</span>
+            {% elif model_info.study and model_info.study.available == false %}
+              <span class="badge bg-danger" style="font-size:.65rem">unavailable</span>
+            {% else %}
+              <span class="badge bg-secondary" style="font-size:.65rem">lazy-load</span>
+            {% endif %}
+          </label>
+          <div class="d-flex align-items-center gap-3 p-3 rounded mb-2"
+               style="background:rgba(255,255,255,.03); border:1px solid var(--c-border)">
+            <div class="form-check form-switch mb-0">
+              <input class="form-check-input" type="checkbox" role="switch"
+                     name="study_enabled" id="study-enabled-toggle"
+                     {% if study_enabled %}checked{% endif %} />
+            </div>
+            <label class="form-check-label mb-0" for="study-enabled-toggle" style="cursor:pointer">
+              <div style="font-size:.84rem; font-weight:500">Enable study-object detection</div>
+              <div class="form-text mb-0">
+                File: <code>models/best (3).pt</code> &mdash; 22 study-related classes
+                (laptop, pen, water bottle, iPad, calculator, wallet, …).  No <code>person</code>
+                class &mdash; people and vehicles keep coming from the base model above.
+              </div>
+            </label>
+          </div>
+          <div class="row g-2">
+            <div class="col-6">
+              <label class="form-label" style="font-size:.78rem">Study confidence</label>
+              <input type="number" name="study_confidence" step="0.01" min="0.05" max="0.95"
+                     value="{{ study_confidence }}"
+                     class="form-control form-control-sm {% if errors.study_confidence %}is-invalid{% endif %}" />
+              {% if errors.study_confidence %}
+                <div class="invalid-feedback d-block">{{ errors.study_confidence }}</div>
+              {% endif %}
+            </div>
+            <div class="col-6">
+              <label class="form-label" style="font-size:.78rem">Study interval (frames)</label>
+              <input type="number" name="study_interval" step="1" min="1" max="60"
+                     value="{{ study_interval }}"
+                     class="form-control form-control-sm {% if errors.study_interval %}is-invalid{% endif %}" />
+              {% if errors.study_interval %}
+                <div class="invalid-feedback d-block">{{ errors.study_interval }}</div>
+              {% endif %}
+            </div>
+          </div>
+          {% if model_info.study and model_info.study.num_classes %}
+          <div class="form-text mt-1">
+            Model classes: {{ model_info.study.num_classes }} &mdash;
+            {{ model_info.study.classes.values() | list | join(', ') if model_info.study.classes else '' }}
+          </div>
+          {% elif model_info.study and model_info.study.available == false %}
+          <div class="form-text text-danger mt-1">
+            <i class="bi bi-exclamation-triangle me-1"></i>
+            Model file unavailable — study-object detection is disabled until the file is restored.
+          </div>
+          {% endif %}
+        </div>
+
+        <!-- ── EXPERIMENTAL behavior classifier (ResNet18) ──────────── -->
+        <div class="settings-field" style="border:1px dashed rgba(255,0,255,0.35); border-radius:.5rem; padding:.75rem">
+          <label class="form-label d-flex align-items-center gap-2">
+            Behavior Classification (ResNet18)
+            <span class="badge bg-danger" style="font-size:.6rem">EXPERIMENTAL</span>
+            {% if behavior_info and behavior_info.loaded %}
+              <span class="badge bg-success" style="font-size:.65rem">loaded</span>
+            {% elif behavior_info and behavior_info.available == false %}
+              <span class="badge bg-danger" style="font-size:.65rem">unavailable</span>
+            {% else %}
+              <span class="badge bg-secondary" style="font-size:.65rem">lazy-load</span>
+            {% endif %}
+          </label>
+          <div class="d-flex align-items-center gap-3 p-3 rounded mb-2"
+               style="background:rgba(255,255,255,.03); border:1px solid var(--c-border)">
+            <div class="form-check form-switch mb-0">
+              <input class="form-check-input" type="checkbox" role="switch"
+                     name="behavior_enabled" id="behavior-enabled-toggle"
+                     {% if behavior_enabled %}checked{% endif %} />
+            </div>
+            <label class="form-check-label mb-0" for="behavior-enabled-toggle" style="cursor:pointer">
+              <div style="font-size:.84rem; font-weight:500">Enable experimental classification</div>
+              <div class="form-text mb-0">
+                File: <code>models/resnet18_behavior_classifier.pth</code> &mdash; classes
+                aggressive / non_aggressive.  Results are shown separately and labelled
+                EXPERIMENTAL; they <strong>never</strong> trigger alerts or recordings.
+              </div>
+            </label>
+          </div>
+          <div class="row g-2">
+            <div class="col-6">
+              <label class="form-label" style="font-size:.78rem">Classification interval (frames)</label>
+              <input type="number" name="behavior_interval" step="1" min="1" max="300"
+                     value="{{ behavior_interval }}"
+                     class="form-control form-control-sm {% if errors.behavior_interval %}is-invalid{% endif %}" />
+              {% if errors.behavior_interval %}
+                <div class="invalid-feedback d-block">{{ errors.behavior_interval }}</div>
+              {% endif %}
+            </div>
+          </div>
+          <div class="form-text text-warning mt-2">
+            <i class="bi bi-exclamation-triangle me-1"></i>
+            Trained on only 11 videos &mdash; research/evaluation use only.  Predictions are not
+            confirmed aggression and must not be used for security decisions without human review.
+          </div>
+          {% if behavior_info and behavior_info.available == false %}
+          <div class="form-text text-danger mt-1">
+            <i class="bi bi-exclamation-triangle me-1"></i>
+            Checkpoint unavailable — experimental classification is disabled until the file is restored.
+          </div>
           {% endif %}
         </div>
       </div>

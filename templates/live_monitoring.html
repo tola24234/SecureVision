@@ -32,6 +32,7 @@
           <span id="persons-badge-{{ cam.id }}" class="badge bg-success d-none">
             <i class="bi bi-person-fill"></i> <span id="persons-count-{{ cam.id }}">0</span>
           </span>
+          <span id="objects-badge-{{ cam.id }}" class="badge bg-info text-dark d-none"></span>
           <span id="motion-badge-{{ cam.id }}" class="badge bg-warning text-dark d-none">Motion</span>
           <span id="rec-badge-{{ cam.id }}" class="badge bg-danger d-none badge-pulse">
             <i class="bi bi-record-circle"></i> <span id="rec-time-{{ cam.id }}">00:00</span>
@@ -78,6 +79,11 @@
           <div class="mt-2 small">Press Start to begin monitoring</div>
         </div>
       </div>
+      <!-- Detection label strip: shows actual class names from the active model -->
+      <div id="detections-list-{{ cam.id }}"
+           class="sv-detection-strip"
+           style="min-height:28px; padding:4px 8px; background:#0a0a0c; border-top:1px solid #1e1e24; flex-wrap:wrap; display:none;">
+      </div>
     </div>
   </div>
   {% endfor %}
@@ -96,5 +102,6 @@
 {% endblock %}
 
 {% block scripts %}
+<script src="{{ url_for('static', filename='js/browser_camera.js') }}"></script>
 <script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
 {% endblock %}

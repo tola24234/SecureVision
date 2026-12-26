@@ -31,6 +31,28 @@
   </div>
   <div class="col-6 col-sm-6 col-md-4 col-xl-2">
     <div class="sv-stat-card">
+      <div class="sv-stat-icon" style="background:rgba(99,102,241,0.15);color:#818cf8;">
+        <i class="bi bi-boxes"></i>
+      </div>
+      <div>
+        <div class="sv-stat-val" id="stat-objects">—</div>
+        <div class="sv-stat-label">Objects Now</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-sm-6 col-md-4 col-xl-2">
+    <div class="sv-stat-card">
+      <div class="sv-stat-icon" style="background:rgba(59,130,246,0.15);color:#3b82f6;">
+        <i class="bi bi-backpack3"></i>
+      </div>
+      <div>
+        <div class="sv-stat-val" id="stat-study-objects">—</div>
+        <div class="sv-stat-label">Study Objects</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-sm-6 col-md-4 col-xl-2">
+    <div class="sv-stat-card">
       <div class="sv-stat-icon" style="background:rgba(234,179,8,0.15);color:#eab308;">
         <i class="bi bi-bell-fill"></i>
       </div>
@@ -111,6 +133,11 @@
               <i class="bi bi-person-fill"></i> <span id="persons-count-{{ cam.id }}">0</span>
             </span>
             <span id="motion-badge-{{ cam.id }}" class="badge bg-warning text-dark d-none">Motion</span>
+            <span id="objects-badge-{{ cam.id }}" class="badge bg-info text-dark d-none"></span>
+            <span id="study-badge-{{ cam.id }}" class="badge bg-primary d-none"></span>
+            <span id="behavior-badge-{{ cam.id }}" class="badge d-none"
+                  style="background:#7c3aed; color:#fff"
+                  title="EXPERIMENTAL ResNet18 behavior classification — not a confirmed alert">Behavior</span>
             <span id="rec-badge-{{ cam.id }}" class="badge bg-danger d-none badge-pulse">
               <i class="bi bi-record-circle"></i> <span id="rec-time-{{ cam.id }}">00:00</span>
             </span>
@@ -160,6 +187,10 @@
             <div class="mt-2 small" style="color:#6b7280">Press Start to begin monitoring</div>
           </div>
         </div>
+        <!-- Detection label strip — populated by dashboard.js via /api/cameras/status -->
+        <div id="detections-list-{{ cam.id }}"
+             class="px-2 pb-2 gap-1"
+             style="display:none; flex-wrap:wrap; min-height:0;"></div>
       </div>
       {% endfor %}
     {% else %}
@@ -188,6 +219,40 @@
         <div id="no-alerts" class="text-center py-4" style="color:#6b7280">
           <i class="bi bi-check-circle" style="font-size:1.8rem; opacity:.4"></i>
           <div class="mt-1 small">No alerts yet.</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Experimental behavior classification (ResNet18) — display only -->
+    <div class="sv-card mb-3" style="border:1px dashed rgba(124,58,237,0.45)">
+      <div class="sv-card-header">
+        <span>
+          <i class="bi bi-cpu me-1" style="color:#7c3aed"></i>Behavior AI
+          <span class="badge bg-danger ms-1" style="font-size:.55rem">EXPERIMENTAL</span>
+        </span>
+      </div>
+      <div id="behavior-list" style="max-height:18vh; overflow-y:auto;">
+        <div id="behavior-empty" class="text-center py-3" style="color:#6b7280">
+          <i class="bi bi-cpu" style="font-size:1.4rem; opacity:.4"></i>
+          <div class="mt-1 small">No experimental classification results yet.</div>
+        </div>
+      </div>
+      <div class="px-3 py-2" style="font-size:.66rem; color:#6b7280; border-top:1px solid rgba(255,255,255,0.05)">
+        ResNet18 trained on 11 videos. Display-only — never a confirmed aggression alert and
+        never triggers security actions.
+      </div>
+    </div>
+
+    <!-- Detection history (hybrid pipeline) -->
+    <div class="sv-card mb-3">
+      <div class="sv-card-header">
+        <span><i class="bi bi-boxes me-1 text-info"></i>Detection History</span>
+        <span class="badge bg-secondary" id="det-history-count" style="font-size:.6rem">0</span>
+      </div>
+      <div id="det-history-list" style="max-height:26vh; overflow-y:auto;">
+        <div id="det-history-empty" class="text-center py-4" style="color:#6b7280">
+          <i class="bi bi-boxes" style="font-size:1.6rem; opacity:.4"></i>
+          <div class="mt-1 small">No object detections logged yet.</div>
         </div>
       </div>
     </div>

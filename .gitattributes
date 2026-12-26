@@ -1,0 +1,11 @@
+# Large binary model weights are stored with Git LFS.
+models/*.pt  filter=lfs diff=lfs merge=lfs -text
+models/*.pth filter=lfs diff=lfs merge=lfs -text
+
+# Normalize shell/project docs as text; keep Windows scripts readable.
+*.py  text eol=lf
+*.md  text eol=lf
+*.js  text eol=lf
+*.html text eol=lf
+*.yaml text eol=lf
+*.txt text eol=lf

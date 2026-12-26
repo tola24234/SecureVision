@@ -21,6 +21,12 @@ services:
         value: sqlite:///security_monitoring.db
       - key: YOLO_MODEL_PATH
         value: yolo11n.pt
+      # Custom-trained model path (relative to project root).
+      # Switch USE_CUSTOM_MODEL to "true" in the Render dashboard to activate.
+      - key: YOLO_CUSTOM_MODEL_PATH
+        value: models/best.pt
+      - key: USE_CUSTOM_MODEL
+        value: "false"
       - key: DEFAULT_CONFIDENCE
         value: "0.45"
       - key: DEFAULT_FPS_LIMIT

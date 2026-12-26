@@ -4,6 +4,7 @@ app.py — Flask application entry point.
 
 import logging
 import os
+import base64
 import sys
 from datetime import datetime, timedelta
 from functools import wraps
@@ -28,10 +29,14 @@ from flask import (
 
 from config import Config
 from core.alerts import AlertManager
-from core.detector import PersonDetector
+from core.behavior_classifier import BehaviorClassifier
+from core.detector import ObjectDetector, PersonDetector
+from core.hybrid_detector import HybridDetector
+from core.study_detector import StudyObjectDetector
 from core.preprocessing import encode_jpeg, resize_frame
 from database.database import (
     count_events,
+    count_detection_rows,
     count_recordings,
     create_camera,
     delete_event,
@@ -43,12 +48,14 @@ from database.database import (
     get_all_cameras,
     get_camera,
     get_events,
+    get_recent_detections,
     get_recording,
     get_recordings,
     get_setting,
     get_zones_for_camera,
     init_db,
     mark_reviewed,
+    save_detection_rows,
     save_event,
     save_recording,
     save_zone,
@@ -56,6 +63,7 @@ from database.database import (
     update_camera,
 )
 from database.models import EventRecord, Recording, RestrictedZone, User, db
+from core.video_manager import VideoManager, open_capture
 from services.monitoring_service import MonitoringService
 
 # ---------------------------------------------------------------------------
@@ -82,10 +90,114 @@ app.config.from_object(Config)
 init_db(app)
 
 alert_manager = AlertManager()
-detector = PersonDetector(
-    model_path=Config.YOLO_MODEL_PATH,
-    confidence_threshold=Config.DEFAULT_CONFIDENCE,
+_active_model = Config.active_model_path()
+
+# Determine the canonical choice name ("custom" / "pretrained") and sync it
+# to the DB so the Settings page always shows the correct radio button.
+# USE_CUSTOM_MODEL in .env is the authoritative startup source.
+_startup_model_choice = "custom" if Config.USE_CUSTOM_MODEL else "pretrained"
+logger.info(
+    "Model selection: USE_CUSTOM_MODEL=%s → choice='%s' → loading '%s'",
+    Config.USE_CUSTOM_MODEL,
+    _startup_model_choice,
+    _active_model,
 )
+
+# Both base models detect ALL their trained classes.
+# classes_to_detect=None means "no filter — keep every class the model returns".
+# person_count uses d.is_person, which is resolved by class NAME (not id), so
+# zone alerts and the people counter stay correct even with the additional
+# study-object model whose class ids are unrelated to COCO ids.
+detector = ObjectDetector(
+    model_path=_active_model,
+    confidence_threshold=Config.DEFAULT_CONFIDENCE,
+    classes_to_detect=None,  # all classes from whatever model is loaded
+)
+
+# ── Hybrid layer: YOLO11n (above) + YOLO-World open vocabulary ──────────
+# YOLO-World contributes classes YOLO11n cannot express (pen, pencil,
+# toothbrush, stone, water bottle, clothes, …).  It runs every N-th frame
+# with its own confidence threshold; duplicates against base detections
+# are suppressed via IoU with base-model preference.  Weights load once
+# (lazily on first frame, then cached); failures degrade gracefully to
+# YOLO11n-only operation instead of killing camera sessions.
+detector = HybridDetector(
+    base_detector=detector,
+    world_model_path=Config.YOLO_WORLD_MODEL_PATH,
+    world_classes=[c.strip() for c in Config.YOLO_WORLD_CLASSES.split(",") if c.strip()],
+    world_confidence=Config.YOLO_WORLD_CONFIDENCE,
+    world_interval=Config.YOLO_WORLD_INTERVAL,
+    world_enabled=Config.YOLO_WORLD_ENABLED,
+    study_detector=StudyObjectDetector(
+        model_path=Config.STUDY_MODEL_PATH,
+        confidence_threshold=Config.STUDY_MODEL_CONFIDENCE,
+        interval=Config.STUDY_MODEL_INTERVAL,
+        enabled=Config.STUDY_MODEL_ENABLED,
+    ),
+)
+
+# ── EXPERIMENTAL ResNet18 behavior classifier (display-only) ────────────
+# Two classes (aggressive / non_aggressive), trained on only 11 videos.
+# It is kept COMPLETELY SEPARATE from YOLO detection: its predictions are
+# surfaced as labelled EXPERIMENTAL results and never trigger alerts,
+# events or recordings on their own.
+behavior_classifier = BehaviorClassifier(
+    model_path=Config.BEHAVIOR_MODEL_PATH,
+    enabled=Config.BEHAVIOR_ENABLED,
+    interval=Config.BEHAVIOR_INTERVAL,
+)
+
+# Load weights eagerly.  Local app: removes the ~10 s stall on the first
+# camera frame and makes /api/model/info report loaded=True immediately.
+detector.base._ensure_model()
+
+# Eager-load the secondary models too (each is loaded exactly once for the
+# whole process lifetime).  Missing files / load failures are logged and
+# degrade gracefully — the app still starts.
+try:
+    detector.study._ensure_model()
+except Exception as exc:  # pragma: no cover - defensive
+    logger.warning("Study model eager load failed: %s", exc)
+try:
+    behavior_classifier._ensure_model()
+except Exception as exc:  # pragma: no cover - defensive
+    logger.warning("Behavior classifier eager load failed: %s", exc)
+
+# Sync the DB-persisted model choice so Settings UI matches what actually loaded.
+# This runs inside the already-created app context from init_db().
+with app.app_context():
+    from database.database import get_setting as _get_setting, set_setting as _set_setting
+    _db_choice = _get_setting(Config.ACTIVE_MODEL_SETTING_KEY, "")
+    if _db_choice != _startup_model_choice:
+        _set_setting(Config.ACTIVE_MODEL_SETTING_KEY, _startup_model_choice)
+        logger.info(
+            "DB active_model updated: '%s' → '%s'",
+            _db_choice or "(none)",
+            _startup_model_choice,
+        )
+    # Seed hybrid YOLO-World setting defaults only when absent (user saves win).
+    _defaults = {
+        "world_enabled": "1" if Config.YOLO_WORLD_ENABLED else "0",
+        "world_confidence": str(Config.YOLO_WORLD_CONFIDENCE),
+        "world_interval": str(Config.YOLO_WORLD_INTERVAL),
+        "study_enabled": "1" if Config.STUDY_MODEL_ENABLED else "0",
+        "study_confidence": str(Config.STUDY_MODEL_CONFIDENCE),
+        "study_interval": str(Config.STUDY_MODEL_INTERVAL),
+        "behavior_enabled": "1" if Config.BEHAVIOR_ENABLED else "0",
+        "behavior_interval": str(Config.BEHAVIOR_INTERVAL),
+    }
+    for _k, _v in _defaults.items():
+        if not _get_setting(_k, ""):
+            _set_setting(_k, _v)
+    # The vocabulary list itself is env-authoritative at startup (like the
+    # model choice) so an expanded .env/default takes effect on restart;
+    # Settings-page saves still apply live and persist until the next
+    # restart.
+    _env_vocab = ",".join(
+        c.strip() for c in Config.YOLO_WORLD_CLASSES.split(",") if c.strip()
+    )
+    if _get_setting("world_classes", "") != _env_vocab:
+        _set_setting("world_classes", _env_vocab)
 
 _services: dict[int, MonitoringService] = {}
 
@@ -120,6 +232,8 @@ class BrowserCameraSession:
         self._person_count: int = 0
         self._motion_active: bool = False
         self._is_running: bool = True
+        # Latest EXPERIMENTAL behavior-classification result (display-only)
+        self._behavior_result: dict | None = None
 
     # Interface compatibility with MonitoringService
     @property
@@ -141,6 +255,12 @@ class BrowserCameraSession:
     @property
     def motion_active(self) -> bool:
         return self._motion_active
+
+    @property
+    def latest_behavior_result(self) -> dict | None:
+        """Latest EXPERIMENTAL classification result (display-only)."""
+        with self._lock:
+            return dict(self._behavior_result) if self._behavior_result else None
     
     @property
     def is_recording(self) -> bool:
@@ -175,7 +295,7 @@ class BrowserCameraSession:
 def _get_current_user():
     user_id = session.get("user_id")
     if user_id:
-        return User.query.get(user_id)
+        return db.session.get(User, user_id)
     return None
 
 
@@ -272,18 +392,56 @@ def dashboard():
 def api_stats():
     running = sum(1 for s in _services.values() if s.is_running)
     total_persons = sum(s.person_count for s in _services.values() if s.is_running)
+    # Total objects currently visible across running cameras (hybrid merged set)
+    total_objects = sum(
+        len(getattr(s, "latest_detections", []) or [])
+        for s in _services.values() if s.is_running
+    )
     unreviewed = count_events(reviewed=False)
     total_events = count_events()
     total_recs = count_recordings()
     active_recs = sum(1 for s in _services.values() if s.is_recording)
+    # Study-object detections currently visible across running cameras
+    # (source_model == 'study' comes from the 22-class custom model).
+    total_study_objects = sum(
+        sum(1 for d in (getattr(s, "latest_detections", []) or [])
+            if getattr(d, "source_model", "") == "study")
+        for s in _services.values() if s.is_running
+    )
     return jsonify({
         "active_cameras": running,
         "total_cameras": len(get_all_cameras()),
         "persons_detected": total_persons,
+        "objects_detected": total_objects,
+        "study_objects_detected": total_study_objects,
+        "detections_logged": count_detection_rows(),
         "total_events": total_events,
         "unreviewed_events": unreviewed,
         "total_recordings": total_recs,
         "active_recordings": active_recs,
+        "model_info": detector.model_info,
+        # EXPERIMENTAL classifier status — informational only.
+        "behavior_classifier": behavior_classifier.model_info,
+    })
+
+
+@app.route("/api/detections/history")
+@login_required
+def api_detections_history():
+    """
+    Detection history for the dashboard card.
+
+    Query params:
+        camera_id — restrict to one camera (optional)
+        limit      — max rows, capped at 200 (default 20)
+    """
+    camera_id = request.args.get("camera_id", type=int)
+    limit = request.args.get("limit", 20, type=int)
+    rows = get_recent_detections(camera_id=camera_id, limit=limit)
+    return jsonify({
+        "count": len(rows),
+        "total": count_detection_rows(camera_id=camera_id),
+        "detections": [r.to_dict() for r in rows],
     })
 
 
@@ -297,18 +455,55 @@ def api_alerts():
 @login_required
 def api_cameras_status():
     result = {}
+    # Camera id → name mapping so the frontend can label behaviour results.
+    cam_names = {c.id: c.name for c in get_all_cameras()}
     for cam_id, svc in _services.items():
         # BrowserCameraSession has no recorder; fall back to None
         recording_id = getattr(getattr(svc, "recorder", None), "recording_id", None)
+        # Gather the latest detections from the monitoring service if available.
+        # MonitoringService exposes latest_detections (a thread-safe copy via property);
+        # BrowserCameraSession has no YOLO pipeline, so getattr returns [].
+        latest_dets = getattr(svc, "latest_detections", [])
+        study_count = sum(
+            1 for d in latest_dets
+            if getattr(d, "source_model", "") == "study"
+        )
+        behavior = getattr(svc, "latest_behavior_result", None)
         result[str(cam_id)] = {
             "status": svc.status,
             "is_running": svc.is_running,
+            "camera_name": cam_names.get(cam_id, f"camera {cam_id}"),
             "frame_count": svc.frame_count,
             "person_count": svc.person_count,
             "motion_active": svc.motion_active,
             "is_recording": svc.is_recording,
             "recording_elapsed": round(svc.recording_elapsed, 1),
             "recording_id": recording_id,
+            # Study-model object count (22-class custom model)
+            "study_object_count": study_count,
+            # Per-detection detail so the frontend can display class names,
+            # confidence, bounding boxes and the originating model.
+            "object_count": len(latest_dets),
+            "detections": [
+                {
+                    "class_name":  d.class_name,
+                    "class_id":    d.class_id,
+                    "confidence":  round(d.confidence, 3),
+                    "is_person":   d.is_person,
+                    "bbox":        [d.x1, d.y1, d.x2, d.y2],
+                    "source_model": getattr(d, "source_model", "yolo11n"),
+                }
+                for d in latest_dets
+            ],
+            # EXPERIMENTAL behavior-classification result — display-only,
+            # never a confirmed aggression alert.
+            "behavior": {
+                "experimental": True,
+                "result": behavior,
+            } if behavior else {
+                "experimental": True,
+                "result": None,
+            },
         }
     return jsonify(result)
 
@@ -327,7 +522,7 @@ def camera_snapshot(camera_id: int):
         return jsonify({"error": "Camera not found"}), 404
 
     source = int(cam.source) if cam.source.isdigit() else cam.source
-    cap = cv2.VideoCapture(source)
+    cap = open_capture(source)
     if not cap.isOpened():
         cap.release()
         return jsonify({"error": "Cannot open source"}), 503
@@ -414,7 +609,7 @@ def delete_camera(camera_id: int):
 
     # Look up any camera — enabled or disabled
     from database.models import Camera as _Cam
-    cam = _Cam.query.get(camera_id)
+    cam = db.session.get(_Cam, camera_id)
     if not cam:
         flash("Camera not found.", "danger")
         return redirect(url_for("cameras"))
@@ -491,6 +686,22 @@ def start_camera(camera_id: int):
 
     detector.confidence_threshold = conf
 
+    # Hybrid tuning per saved settings (world side has its own knobs).
+    world_conf = float(get_setting("world_confidence", str(Config.YOLO_WORLD_CONFIDENCE)))
+    world_int  = int(get_setting("world_interval", str(Config.YOLO_WORLD_INTERVAL)))
+    detector.set_world_tuning(confidence=world_conf, interval=world_int)
+
+    # Study-object model tuning (22-class custom model).
+    study_conf = float(get_setting("study_confidence", str(Config.STUDY_MODEL_CONFIDENCE)))
+    study_int  = int(get_setting("study_interval", str(Config.STUDY_MODEL_INTERVAL)))
+    study_on   = get_setting("study_enabled", "1" if Config.STUDY_MODEL_ENABLED else "0") == "1"
+    detector.set_study_tuning(confidence=study_conf, interval=study_int, enabled=study_on)
+
+    # EXPERIMENTAL behavior classifier tuning (display-only component).
+    behav_int = int(get_setting("behavior_interval", str(Config.BEHAVIOR_INTERVAL)))
+    behav_on  = get_setting("behavior_enabled", "1" if Config.BEHAVIOR_ENABLED else "0") == "1"
+    behavior_classifier.set_tuning(enabled=behav_on, interval=behav_int)
+
     svc = MonitoringService(
         camera_id=camera_id,
         camera_name=cam.name,
@@ -508,6 +719,12 @@ def start_camera(camera_id: int):
         post_event_sec=post_ev,
         on_recording_start=None,
         on_recording_complete=_recording_complete_callback,
+        save_detections_callback=_save_detections_in_context,
+        detection_log_interval=float(
+            get_setting("detection_log_interval", "2.0")
+        ),
+        # EXPERIMENTAL behavior classifier (display-only, throttled).
+        behavior_classifier=behavior_classifier,
     )
 
     zones_db = get_zones_for_camera(camera_id)
@@ -569,9 +786,15 @@ def camera_status(camera_id: int):
             "motion": svc.motion_active,
             "is_recording": svc.is_recording,
             "recording_elapsed": round(svc.recording_elapsed, 1),
+            # EXPERIMENTAL behavior classification — display-only result.
+            "behavior": {
+                "experimental": True,
+                "result": getattr(svc, "latest_behavior_result", None),
+            },
         })
     return jsonify({"status": "stopped", "is_running": False, "frames": 0,
-                    "persons": 0, "motion": False, "is_recording": False, "recording_elapsed": 0})
+                    "persons": 0, "motion": False, "is_recording": False, "recording_elapsed": 0,
+                    "behavior": {"experimental": True, "result": None}})
 
 
 # ---------------------------------------------------------------------------
@@ -649,33 +872,82 @@ def upload_browser_frame(camera_id: int):
 
         # Run detection
         detections = detector.detect(frame_resized)
-        person_count = len(detections)
 
-        # Draw detections (optional - for display purposes)
+        # person_count must only count actual 'person' detections (name-based),
+        # not all objects
+        person_count = sum(1 for d in detections if d.is_person)
+        object_count = len(detections)
+
+        # EXPERIMENTAL behavior classification (display-only; throttled by
+        # the classifier's own interval so it never runs on every upload).
+        behavior_result = None
+        try:
+            behavior_result = behavior_classifier.classify(frame_resized)
+        except Exception as exc:
+            logger.warning("Behavior classification failed for camera %d: %s", camera_id, exc)
+
+        # Draw bounding boxes with actual class names from the model
         annotated_frame = detector.draw_detections(frame_resized, detections)
 
-        # Encode to JPEG for streaming display
+        # Overlay the EXPERIMENTAL behavior label so browser-captured feeds
+        # match the server-side camera rendering.
+        if behavior_result and behavior_result.get("available"):
+            cv2.putText(
+                annotated_frame,
+                f"BEHAVIOR (EXPERIMENTAL): {behavior_result.get('label', 'n/a')} "
+                f"{behavior_result.get('confidence', 0):.2f}",
+                (10, annotated_frame.shape[0] - 12),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 0, 255), 2,
+            )
+
+        # Encode annotated frame to JPEG — sent back so the browser overlay
+        # can render boxes with class names without a separate MJPEG stream
         jpeg_encoded = encode_jpeg(annotated_frame, quality=Config.STREAM_JPEG_QUALITY)
 
-        # Store the latest frame for MJPEG streaming
-        # Create a temporary service-like object if needed, or store directly
+        # Store annotated JPEG in the session for the MJPEG stream endpoint
         svc = _services.get(camera_id)
         if svc:
-            # Update the service's latest JPEG
-            svc._set_jpeg(jpeg_encoded)
-            # Update stats
+            if jpeg_encoded:
+                svc._set_jpeg(jpeg_encoded)
             svc._frame_count += 1
-            svc._person_count = person_count
+            svc._person_count = person_count   # only persons, not all objects
+            if isinstance(svc, BrowserCameraSession) and behavior_result:
+                svc._behavior_result = behavior_result
 
-        # Return detection results
+        # Base64-encode the annotated JPEG so the browser overlay can draw it
+        annotated_b64 = base64.b64encode(jpeg_encoded).decode("ascii") if jpeg_encoded else None
+
+        # Return detection results with full per-object detail
         return jsonify({
             "success": True,
             "camera_id": camera_id,
+            # annotated_jpeg: browser draws this onto the overlay canvas, showing
+            # real class names (e.g. "cell phone 0.87") on every bounding box
+            "annotated_jpeg": annotated_b64,
             "detections": {
                 "person_count": person_count,
-                "motion_active": False,  # Motion detection would need separate implementation
-                "frame_number": int(request.form.get('frame_number', 0)),
-                "timestamp": int(request.form.get('timestamp', 0)),
+                "object_count": object_count,
+                # objects array: each entry has the class_name from model.names
+                "objects": [
+                    {
+                        "class_name": d.class_name,
+                        "class_id":   d.class_id,
+                        "confidence": round(d.confidence, 3),
+                        "is_person":  d.is_person,
+                        "bbox": [d.x1, d.y1, d.x2, d.y2],
+                        "source_model": getattr(d, "source_model", "yolo11n"),
+                    }
+                    for d in detections
+                ],
+                "motion_active": False,
+                "frame_number": int(request.form.get("frame_number", 0)),
+                "timestamp":    int(request.form.get("timestamp", 0)),
+            },
+            # Separate EXPERIMENTAL behavior-classification payload.  Always
+            # flagged experimental; never used to trigger security actions.
+            "behavior": {
+                "experimental": True,
+                "result": behavior_result,
             },
             "processed": True,
         })
@@ -683,6 +955,79 @@ def upload_browser_frame(camera_id: int):
     except Exception as exc:
         logger.error("Browser frame upload error for camera %d: %s", camera_id, exc, exc_info=True)
         return jsonify({"error": str(exc)}), 500
+
+
+# ---------------------------------------------------------------------------
+# Model management API
+# ---------------------------------------------------------------------------
+
+@app.route("/api/model/info")
+@login_required
+def api_model_info():
+    """Return information about the currently loaded model."""
+    info = detector.model_info
+    # Augment with the DB-persisted selection so the UI knows which radio button
+    # to highlight even before the model has been lazily loaded.
+    info["active_setting"] = get_setting(
+        Config.ACTIVE_MODEL_SETTING_KEY, "custom"
+    )
+    # EXPERIMENTAL classifier status — surfaced alongside YOLO info but
+    # clearly flagged as experimental.
+    info["behavior"] = behavior_classifier.model_info
+    return jsonify(info)
+
+
+@app.route("/api/model/switch", methods=["POST"])
+@login_required
+def api_model_switch():
+    """
+    Switch the active YOLO model at runtime without restarting.
+
+    POST body (JSON):
+        { "model": "custom" }     — custom-trained model (11 classes, all classes detected)
+        { "model": "pretrained" } — Ultralytics pretrained (80 COCO classes, all classes)
+
+    Both models use classes_to_detect=None so every class the model was trained on
+    is detected and displayed.  person_count uses d.is_person (name-based).
+
+    The 22-class study-object model and the experimental behavior classifier
+    are separate components — this endpoint only switches the BASE detector.
+
+    Running cameras continue streaming; the new model is used from the next frame.
+    Only one model is in memory at a time.
+    """
+    data = request.get_json(force=True, silent=True) or {}
+    choice = data.get("model", "").strip().lower()
+
+    if choice not in ("custom", "pretrained"):
+        return jsonify({"error": "model must be 'custom' or 'pretrained'"}), 400
+
+    if choice == "custom":
+        new_path = Config.YOLO_CUSTOM_MODEL_PATH
+        new_classes = None          # all 11 custom classes
+        label = "Custom (11 classes)"
+    else:
+        new_path = Config.YOLO_MODEL_PATH
+        new_classes = None          # all 80 COCO classes
+        label = "Pretrained YOLO11n (80 classes)"
+
+    logger.info("Model switch requested: %s → %s", choice, new_path)
+    ok = detector.switch_model(new_path, classes_to_detect=new_classes)
+
+    if ok:
+        set_setting(Config.ACTIVE_MODEL_SETTING_KEY, choice)
+        logger.info("Model switched successfully to %s.", label)
+        return jsonify({
+            "success": True,
+            "model": choice,
+            "label": label,
+            "model_info": detector.model_info,
+        })
+    else:
+        return jsonify({
+            "success": False,
+            "error": f"Failed to load model '{new_path}'. Check server logs.",
+        }), 500
 
 
 # ---------------------------------------------------------------------------
@@ -724,7 +1069,7 @@ def add_zone(camera_id: int):
 @app.route("/zones/<int:zone_id>/delete", methods=["POST"])
 @login_required
 def remove_zone(zone_id: int):
-    zone = RestrictedZone.query.get(zone_id)
+    zone = db.session.get(RestrictedZone, zone_id)
     camera_id = zone.camera_id if zone else None
     if delete_zone(zone_id):
         if camera_id:
@@ -1023,12 +1368,140 @@ def settings():
 
         motion_events = "1" if request.form.get("motion_events_enabled") else "0"
 
+        # ── YOLO-World (hybrid) settings ─────────────────────────────
+        world_conf_raw = request.form.get("world_confidence", "").strip()
+        world_int_raw  = request.form.get("world_interval", "").strip()
+        world_enabled = "1" if request.form.get("world_enabled") else "0"
+        world_classes_raw = request.form.get("world_classes", "").strip()
+
+        try:
+            world_conf_val = float(world_conf_raw)
+            assert 0.05 <= world_conf_val <= 0.95
+        except (ValueError, AssertionError):
+            world_conf_val = None
+            errors["world_confidence"] = "Must be a float between 0.05 and 0.95."
+        try:
+            world_int_val = int(world_int_raw)
+            assert 1 <= world_int_val <= 60
+        except (ValueError, AssertionError):
+            world_int_val = None
+            errors["world_interval"] = "Must be an integer between 1 and 60."
+
+        parsed_vocab = [
+            c.strip() for c in world_classes_raw.replace(";", ",").replace("\n", ",").split(",")
+            if c.strip()
+        ]        # Vocabulary cap raised from 40 to 60: prompt cost is paid once per
+        # text embedding (not per frame) and the classifier head grows
+        # trivially with prompt count, so 45 prompts is technically cheap.
+        # The requested university expansion needs 45 slots; the old 40-word
+        # cap would have rejected the last five classes.
+        if len(parsed_vocab) > 60:
+            errors["world_classes"] = "At most 60 vocabulary words."
+            parsed_vocab = parsed_vocab[:60]
+
+        # ── Study-object model (22 classes) settings ──────────────────
+        study_enabled = "1" if request.form.get("study_enabled") else "0"
+        study_conf_raw = request.form.get("study_confidence", "").strip()
+        study_int_raw  = request.form.get("study_interval", "").strip()
+        try:
+            study_conf_val = float(study_conf_raw)
+            assert 0.05 <= study_conf_val <= 0.95
+        except (ValueError, AssertionError):
+            study_conf_val = None
+            errors["study_confidence"] = "Must be a float between 0.05 and 0.95."
+        try:
+            study_int_val = int(study_int_raw)
+            assert 1 <= study_int_val <= 60
+        except (ValueError, AssertionError):
+            study_int_val = None
+            errors["study_interval"] = "Must be an integer between 1 and 60."
+
+        # ── EXPERIMENTAL behavior classifier settings ─────────────────
+        behavior_enabled = "1" if request.form.get("behavior_enabled") else "0"
+        behavior_int_raw = request.form.get("behavior_interval", "").strip()
+        try:
+            behavior_int_val = int(behavior_int_raw)
+            assert 1 <= behavior_int_val <= 300
+        except (ValueError, AssertionError):
+            behavior_int_val = None
+            errors["behavior_interval"] = "Must be an integer between 1 and 300."
+
         if not errors:
             for key, val in values.items():
                 set_setting(key, val)
             set_setting("motion_events_enabled", motion_events)
 
             detector.confidence_threshold = float(values["confidence_threshold"])
+
+            # ── Apply hybrid YOLO-World settings live ──────────────────
+            set_setting("world_enabled", world_enabled)
+            if world_conf_val is not None:
+                set_setting("world_confidence", str(world_conf_raw))
+            if world_int_val is not None:
+                set_setting("world_interval", str(world_int_raw))
+            if parsed_vocab:
+                set_setting("world_classes", ",".join(parsed_vocab))
+            try:
+                detector.set_world_tuning(
+                    confidence=world_conf_val,
+                    interval=world_int_val,
+                    enabled=(world_enabled == "1"),
+                )
+                if parsed_vocab and [c.lower() for c in parsed_vocab] != [c.lower() for c in detector.vocabulary]:
+                    detector.set_vocabulary(parsed_vocab)
+            except Exception as exc:
+                logger.warning("Could not apply YOLO-World settings: %s", exc)
+                flash("YOLO-World settings partially applied — see server log.", "warning")
+
+            # ── Apply study-object model settings live ───────────────────
+            set_setting("study_enabled", study_enabled)
+            if study_conf_val is not None:
+                set_setting("study_confidence", str(study_conf_raw))
+            if study_int_val is not None:
+                set_setting("study_interval", str(study_int_raw))
+            try:
+                detector.set_study_tuning(
+                    confidence=study_conf_val,
+                    interval=study_int_val,
+                    enabled=(study_enabled == "1"),
+                )
+            except Exception as exc:
+                logger.warning("Could not apply study-model settings: %s", exc)
+                flash("Study-object model settings partially applied — see server log.", "warning")
+
+            # ── Apply EXPERIMENTAL behavior-classifier settings live ────
+            set_setting("behavior_enabled", behavior_enabled)
+            if behavior_int_val is not None:
+                set_setting("behavior_interval", str(behavior_int_raw))
+            behavior_classifier.set_tuning(
+                enabled=(behavior_enabled == "1"),
+                interval=behavior_int_val,
+            )
+
+            # ── Model selection ───────────────────────────────────────
+            new_model_choice = request.form.get("active_model", "").strip().lower()
+            if new_model_choice in ("custom", "pretrained"):
+                current_choice = get_setting(Config.ACTIVE_MODEL_SETTING_KEY, "custom")
+                if new_model_choice != current_choice:
+                    if new_model_choice == "custom":
+                        new_path = Config.YOLO_CUSTOM_MODEL_PATH
+                        new_classes = None   # all 11 custom classes
+                    else:
+                        new_path = Config.YOLO_MODEL_PATH
+                        new_classes = None   # all 80 COCO classes
+                    ok = detector.switch_model(new_path, classes_to_detect=new_classes)
+                    if ok:
+                        set_setting(Config.ACTIVE_MODEL_SETTING_KEY, new_model_choice)
+                        flash(
+                            f"Model switched to "
+                            f"{'Custom (11 classes)' if new_model_choice == 'custom' else 'Pretrained (80 classes)'}.",
+                            "info",
+                        )
+                    else:
+                        flash(
+                            "Model switch failed — check server logs. Other settings were saved.",
+                            "warning",
+                        )
 
             retention = int(values["event_retention_days"])
             if retention > 0:
@@ -1053,6 +1526,23 @@ def settings():
         rec_pre_buffer_sec=gs("rec_pre_buffer_sec", "5"),
         rec_post_event_sec=gs("rec_post_event_sec", "10"),
         rec_max_duration_sec=gs("rec_max_duration_sec", "300"),
+        # Hybrid YOLO-World settings (persisted in system_settings)
+        world_enabled=(gs("world_enabled", "1") == "1"),
+        world_confidence=gs("world_confidence", str(Config.YOLO_WORLD_CONFIDENCE)),
+        world_interval=gs("world_interval", str(Config.YOLO_WORLD_INTERVAL)),
+        world_classes=gs("world_classes", Config.YOLO_WORLD_CLASSES),
+        # Study-object model (22-class custom YOLO) settings
+        study_enabled=(gs("study_enabled", "1" if Config.STUDY_MODEL_ENABLED else "0") == "1"),
+        study_confidence=gs("study_confidence", str(Config.STUDY_MODEL_CONFIDENCE)),
+        study_interval=gs("study_interval", str(Config.STUDY_MODEL_INTERVAL)),
+        # EXPERIMENTAL behavior-classifier settings
+        behavior_enabled=(gs("behavior_enabled", "1" if Config.BEHAVIOR_ENABLED else "0") == "1"),
+        behavior_interval=gs("behavior_interval", str(Config.BEHAVIOR_INTERVAL)),
+        behavior_info=behavior_classifier.model_info,
+        # Default comes from _startup_model_choice (derived from USE_CUSTOM_MODEL),
+        # not a hardcoded "custom". This keeps the UI consistent with what loaded.
+        active_model=gs(Config.ACTIVE_MODEL_SETTING_KEY, _startup_model_choice),
+        model_info=detector.model_info,
         errors=errors,
         user=_get_current_user(),
     )
@@ -1065,6 +1555,13 @@ def settings():
 def _save_event_in_context(**kwargs):
     with app.app_context():
         save_event(**kwargs)
+
+
+def _save_detections_in_context(camera_id, detections, timestamp):
+    """Persist a hybrid detection snapshot (object_detections table)."""
+    with app.app_context():
+        save_detection_rows(camera_id=camera_id, detections=detections,
+                            timestamp=timestamp)
 
 
 def _recording_complete_callback(recording_id, ended_at, duration_sec, thumbnail, file_size):
@@ -1203,6 +1700,8 @@ def detection_center():
         service_status=service_status,
         confidence_threshold=conf,
         fps_limit=fps,
+        active_model=get_setting(Config.ACTIVE_MODEL_SETTING_KEY, "custom"),
+        model_info=detector.model_info,
         user=_get_current_user(),
         page_title="Detection Center",
         breadcrumbs=[("Dashboard", url_for("dashboard")), ("Detection Center", None)],

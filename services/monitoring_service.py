@@ -20,6 +20,7 @@ import cv2
 import numpy as np
 
 from core.alerts import AlertManager
+from core.behavior_classifier import BehaviorClassifier
 from core.detector import PersonDetector
 from core.event_engine import EventEngine, Event
 from core.motion_detector import MotionDetector
@@ -65,6 +66,9 @@ class MonitoringService:
         post_event_sec: int = 10,
         on_recording_start: Optional[Callable] = None,
         on_recording_complete: Optional[Callable] = None,
+        save_detections_callback: Optional[Callable] = None,
+        detection_log_interval: float = 2.0,
+        behavior_classifier: Optional[BehaviorClassifier] = None,
     ) -> None:
         self.camera_id = camera_id
         self.camera_name = camera_name
@@ -77,6 +81,20 @@ class MonitoringService:
         self.cooldown_seconds = cooldown_seconds
         self.jpeg_quality = jpeg_quality
         self.motion_events_enabled = motion_events_enabled
+
+        # Optional hybrid-pipeline hook: persists detection snapshots to the
+        # object_detections table at a throttled interval.  None disables it,
+        # which keeps every existing construction site (and the test suite)
+        # behaviour-identical.
+        self.save_detections_callback = save_detections_callback
+        self.detection_log_interval = max(0.5, float(detection_log_interval))
+        self._last_detection_persist: float = 0.0
+
+        # EXPERIMENTAL behavior classifier (ResNet18, display-only).
+        # None keeps every existing construction site behaviour-identical.
+        # Its predictions NEVER create events, alerts or recordings.
+        self.behavior_classifier = behavior_classifier
+        self._latest_behavior: Optional[dict] = None
 
         # Zone / event engine — swapped atomically under _zones_lock
         self._zones_lock = threading.Lock()
@@ -97,6 +115,9 @@ class MonitoringService:
         self._frame_count: int = 0
         self._person_count: int = 0
         self._motion_active: bool = False
+        # Latest detections — read by /api/cameras/status to supply class names
+        # to the frontend.  Replaced atomically each frame under _lock.
+        self._latest_detections: List = []
 
         # Non-zone event cooldowns
         self._last_motion_event: float = 0.0
@@ -140,6 +161,9 @@ class MonitoringService:
         if self._thread:
             self._thread.join(timeout=5)
         self._status = "stopped"
+        with self._lock:
+            self._latest_detections = []
+            self._latest_behavior = None
         logger.info("MonitoringService stopped for camera %d.", self.camera_id)
 
     @property
@@ -169,6 +193,21 @@ class MonitoringService:
     @property
     def recording_elapsed(self) -> float:
         return self.recorder.elapsed_seconds
+
+    @property
+    def latest_detections(self) -> List:
+        """Thread-safe snapshot of the most recent detection list."""
+        with self._lock:
+            return list(self._latest_detections)
+
+    @property
+    def latest_behavior_result(self) -> Optional[dict]:
+        """
+        Thread-safe snapshot of the latest EXPERIMENTAL behavior
+        classification (or None when unavailable/disabled).
+        """
+        with self._lock:
+            return dict(self._latest_behavior) if self._latest_behavior else None
 
     # ------------------------------------------------------------------
     # Zone management (thread-safe atomic swap)
@@ -275,10 +314,43 @@ class MonitoringService:
         frame_resized = resize_frame(frame, target_width=640)
 
         detections = self.detector.detect(frame_resized)
-        self._person_count = len(detections)
+        self._person_count = sum(1 for d in detections if d.is_person)
+        # Store for /api/cameras/status so the frontend gets class names.
+        # List reference replacement is atomic under CPython's GIL, but we
+        # also hold _lock here to keep this consistent with _set_jpeg so
+        # a status-API reader always sees a coherent (jpeg, detections) pair.
+        with self._lock:
+            self._latest_detections = detections
+
+        # ── Hybrid detection-history persistence (throttled, fail-safe) ──
+        if self.save_detections_callback and detections:
+            now_epoch = time.time()
+            if (now_epoch - self._last_detection_persist) >= self.detection_log_interval:
+                self._last_detection_persist = now_epoch
+                try:
+                    self.save_detections_callback(
+                        camera_id=self.camera_id,
+                        detections=detections,
+                        timestamp=datetime.now(),
+                    )
+                except Exception as exc:
+                    logger.error("Failed to persist detection snapshot: %s", exc)
 
         motion_detected, _ = self.motion_detector.detect(frame_resized)
         self._motion_active = motion_detected
+
+        # ── EXPERIMENTAL behavior classification (display-only) ──────────
+        # Runs on the interval set on the classifier (never every frame).
+        # Results are stored for the status API / overlay only — they do
+        # NOT create events, alerts or recordings.
+        if self.behavior_classifier is not None:
+            try:
+                behavior = self.behavior_classifier.classify(frame_resized)
+                if behavior is not None:
+                    with self._lock:
+                        self._latest_behavior = behavior
+            except Exception as exc:
+                logger.warning("Behavior classification failed: %s", exc)
 
         with self._zones_lock:
             zone_manager_ref = self.zone_manager
@@ -325,8 +397,16 @@ class MonitoringService:
         annotated = self.detector.draw_detections(frame_resized, detections)
         annotated = zone_manager_ref.draw_zones(annotated, camera_id=self.camera_id)
 
+        person_count = sum(1 for d in detections if d.is_person)
+        total_count = len(detections)
+        study_count = sum(1 for d in detections if getattr(d, "source_model", "") == "study")
+        label = (
+            f"People: {person_count}"
+            if total_count == person_count
+            else f"People: {person_count}  Objects: {total_count - study_count}  Study: {study_count}"
+        )
         cv2.putText(
-            annotated, f"People: {len(detections)}", (10, 25),
+            annotated, label, (10, 25),
             cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 220, 0), 2,
         )
         if motion_detected:
@@ -349,6 +429,23 @@ class MonitoringService:
             cv2.putText(
                 annotated, "ZONE ALERT", (10, 85),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 0, 255), 2,
+            )
+
+        # EXPERIMENTAL behavior-classification overlay — always labelled as
+        # experimental so no viewer mistakes it for a confirmed aggression
+        # alert.  Rendered last, bottom-left, in magenta.
+        behavior = None
+        with self._lock:
+            behavior = dict(self._latest_behavior) if self._latest_behavior else None
+        if behavior and behavior.get("available"):
+            label = (
+                f"BEHAVIOR (EXPERIMENTAL): {behavior.get('label', 'n/a')} "
+                f"{behavior.get('confidence', 0):.2f}"
+            )
+            cv2.putText(
+                annotated, label,
+                (10, annotated.shape[0] - 12),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 0, 255), 2,
             )
 
         return annotated
