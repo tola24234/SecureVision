@@ -26,6 +26,25 @@ const HIST_INTERVAL_MS   = 5000;
 // Store active browser camera instances
 const browserCameras = {};
 
+/* Resolve the browser-camera class WITHOUT touching an undeclared
+   identifier. `if (BrowserCamera && ...)` throws the exact error
+   "BrowserCamera is not defined" whenever static/js/browser_camera.js
+   failed to load (stale cache, transient 404, blocked request) — a
+   failure mode that only manifests on the HTTPS Render deployment,
+   because localhost always takes the server-camera path instead.
+   Every consumer in this file must go through this guard. */
+function browserCameraClass() {
+  return (typeof BrowserCamera !== 'undefined') ? BrowserCamera : null;
+}
+
+function resetStartButton(cameraId) {
+  const btn = document.getElementById(`btn-start-${cameraId}`);
+  if (btn) {
+    btn.disabled = false;
+    btn.innerHTML = '<i class="bi bi-play-fill"></i><span class="d-none d-sm-inline ms-1">Start</span>';
+  }
+}
+
 /* ── Camera monitoring start / stop ─────────────────────────────── */
 
 /**
@@ -63,7 +82,8 @@ function startServerCamera(cameraId) {
     .then(data => {
       if (data.error) {
         // Server camera failed - try browser camera as fallback
-        if (BrowserCamera && BrowserCamera.isSupported()) {
+        const CamClass = browserCameraClass();
+        if (CamClass && CamClass.isSupported()) {
           startBrowserCamera(cameraId);
         } else {
           showToast('error', data.error);
@@ -83,7 +103,8 @@ function startServerCamera(cameraId) {
     .catch(err => {
       console.error('Start server camera error:', err);
       // Try browser camera as fallback
-      if (BrowserCamera && BrowserCamera.isSupported()) {
+      const CamClass = browserCameraClass();
+      if (CamClass && CamClass.isSupported()) {
         startBrowserCamera(cameraId);
       } else {
         const btn = document.getElementById(`btn-start-${cameraId}`);
@@ -96,6 +117,27 @@ function startServerCamera(cameraId) {
 }
 
 async function startBrowserCamera(cameraId) {
+  // Feature-detect the camera module first. browser_camera.js is loaded
+  // by base.html before this file, but if it ever fails (404, parse
+  // error, stale cached copy) we must degrade with a clear message
+  // instead of throwing "BrowserCamera is not defined".
+  const CamClass = browserCameraClass();
+  if (!CamClass) {
+    console.error('Browser camera module failed to load: static/js/browser_camera.js');
+    showToast('error', 'Camera module failed to load — reload the page and try again.');
+    resetStartButton(cameraId);
+    return;
+  }
+  if (!CamClass.isSupported()) {
+    showToast('error', 'This browser does not support camera access (getUserMedia).');
+    resetStartButton(cameraId);
+    return;
+  }
+  if (!CamClass.isSecureContext()) {
+    showToast('error', 'Camera access requires HTTPS (or localhost).');
+    resetStartButton(cameraId);
+    return;
+  }
   try {
     console.log(`Starting browser camera for camera ${cameraId}...`);
     
@@ -116,7 +158,7 @@ async function startBrowserCamera(cameraId) {
     }
     
     // 2. Start browser camera capture
-    const camera = new BrowserCamera(cameraId, {
+    const camera = new CamClass(cameraId, {
       frameRate: 10,
       frameWidth: 640,
       frameHeight: 480,

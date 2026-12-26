@@ -102,6 +102,9 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/browser_camera.js') }}"></script>
-<script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+<!-- browser_camera.js is loaded once by base.html for every signed-in
+     page; repeating it here would evaluate the class declaration twice
+     and throw "Identifier 'BrowserCamera' has already been declared".
+     Keep the same ?v= cache-bust token as base.html. -->
+<script src="{{ url_for('static', filename='js/dashboard.js') }}?v=20261226"></script>
 {% endblock %}

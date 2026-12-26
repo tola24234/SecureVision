@@ -299,5 +299,6 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+<!-- Requires window.BrowserCamera from base.html's browser_camera.js. -->
+<script src="{{ url_for('static', filename='js/dashboard.js') }}?v=20261226"></script>
 {% endblock %}

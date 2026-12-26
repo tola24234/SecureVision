@@ -326,6 +326,12 @@ class BrowserCamera {
   }
 }
 
+/* Expose the class explicitly on window so consuming scripts
+   (dashboard.js) can always resolve and feature-detect it — even if
+   this file is ever loaded as a module, concatenated, or reordered —
+   instead of relying on top-level lexical class scoping alone. */
+window.BrowserCamera = BrowserCamera;
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = BrowserCamera;
 }
