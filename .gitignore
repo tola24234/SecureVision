@@ -101,3 +101,7 @@ camera_test.py
 # mass-deletions in its index). Never commit it: `git add -A` would either
 # embed a gitlink or duplicate the whole tree.
 SecureVision/
+
+# Personal documents misplaced under models/ - never commit these.
+models/*.docx
+models/*.pdf

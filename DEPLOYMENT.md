@@ -119,7 +119,7 @@ Options:
 - Run on a **local machine or Raspberry Pi** with the webcam attached.
 - Use **IP cameras over RTSP** — the RTSP URL works from any network-connected server.
 - Use **video files** for demonstration purposes on cloud servers.
-- Use **Browser Camera mode** on HTTPS cloud hosts (including Render): the visitor's own webcam is captured with `getUserMedia` in the browser and frames are uploaded to the server, so no server-side camera is needed.
+- Use **Browser Camera mode** on HTTPS cloud hosts (including Render): the visitor's own webcam is captured with `getUserMedia` in the browser and frames are uploaded to the server, so no server-side camera is needed. The live preview renders inside the Dashboard / Live Monitoring camera card: the raw `<video>` element plus the annotated detection overlay `<canvas>` are attached to the card's `browser-preview-<id>` container (`static/js/browser_camera.js` → `attachPreview()`, wired by `static/js/dashboard.js`). If that container is missing from stale cached markup, the card falls back to the `/stream/<id>` MJPEG image fed by the uploaded, annotated frames.
 
 ### YOLO model storage
 

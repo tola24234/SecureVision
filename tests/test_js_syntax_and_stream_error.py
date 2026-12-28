@@ -187,7 +187,7 @@ def test_live_monitoring_page_handler_order_and_scripts(authenticated_client):
     dash = [s for s in re.findall(r'<script[^>]*\bsrc="([^"]+)"', html)
             if "dashboard.js" in s]
     assert len(cam) == 1 and len(dash) == 1
-    assert cam[0].rsplit("?", 1)[-1] == dash[0].rsplit("?", 1)[-1] == "v=20261227"
+    assert cam[0].rsplit("?", 1)[-1] == dash[0].rsplit("?", 1)[-1] == "v=20261228"
 
 
 def test_dashboard_page_handler_order(authenticated_client):

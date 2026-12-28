@@ -117,6 +117,14 @@ function startServerCamera(cameraId) {
 }
 
 async function startBrowserCamera(cameraId) {
+  // Duplicate-stream guard: if this card already owns a live getUserMedia
+  // instance, do not open a second MediaStream (second camera LED, double
+  // upload traffic, overwritten instance leaking tracks).
+  const existing = browserCameras[cameraId];
+  if (existing && existing.isRunning) {
+    showToast('info', 'Browser camera is already running.');
+    return;
+  }
   // Feature-detect the camera module first. browser_camera.js is loaded
   // by base.html before this file, but if it ever fails (404, parse
   // error, stale cached copy) we must degrade with a clear message
@@ -179,11 +187,23 @@ async function startBrowserCamera(cameraId) {
 
     // Store camera instance
     browserCameras[cameraId] = camera;
-
-    // 3. Attach MJPEG stream (shows processed frames with detections)
-    // The browser sends raw frames â†’ backend processes â†’ stores in session â†’ MJPEG serves them
-    attachStream(cameraId);
-    
+    // 3. Show the preview INSIDE the SecureVision card. getUserMedia gave
+    // us the MediaStream; camera.videoElement.srcObject is already bound,
+    // autoplay/muted/playsinline are set, and playback errors were
+    // surfaced by start() as {success:false}. attachPreview() inserts the
+    // raw <video> plus the annotated overlay <canvas> into this camera's
+    // browser-preview container. Only when no container exists (very old
+    // cached markup) do we fall back to the server MJPEG <img>.
+    const previewOk = (typeof camera.attachPreview === 'function')
+      && camera.attachPreview(`browser-preview-${cameraId}`);
+    if (previewOk) {
+      const img = document.getElementById(`stream-${cameraId}`);
+      if (img) img.style.display = 'none';
+      const ph = document.getElementById(`placeholder-${cameraId}`);
+      if (ph) ph.style.display = 'none';
+    } else {
+      attachStream(cameraId);
+    }
     setRunning(cameraId, true);
     showToast('success', 'Browser camera started');
 
@@ -204,16 +224,23 @@ function stopCamera(cameraId) {
 
   // Stop browser camera if active
   if (browserCameras[cameraId]) {
+    // stop() also detaches the in-card video/canvas preview pair.
     browserCameras[cameraId].stop();
     delete browserCameras[cameraId];
-    
-    // Remove browser video element if present
+    // Legacy cleanup for the old detached-element scheme.
     const browserVideo = document.getElementById(`browser-video-${cameraId}`);
     if (browserVideo) {
       browserVideo.remove();
     }
+    // Restore the card's idle state: preview container hidden, stream
+    // image hidden, placeholder visible again.
+    const preview = document.getElementById(`browser-preview-${cameraId}`);
+    if (preview) preview.style.display = 'none';
+    const img = document.getElementById(`stream-${cameraId}`);
+    if (img) img.style.display = 'none';
+    const ph = document.getElementById(`placeholder-${cameraId}`);
+    if (ph) ph.style.display = 'flex';
   }
-
   // Stop server camera or browser session on backend
   fetch(`/cameras/${cameraId}/stop`, { method: 'POST' })
     .then(r => r.json())

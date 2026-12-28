@@ -22,7 +22,7 @@ The application provides the following default administrator credentials for acc
 ## 🚀 Core Features
 
 - **Real-Time Video Monitoring:** Supports webcams, video files, and RTSP camera streams.
-- **Browser Camera Mode:** Client-side `getUserMedia` capture with frame upload, so visitors' own cameras work on HTTPS cloud hosts (including Render) that have no server-side webcam.
+- **Browser Camera Mode:** Client-side `getUserMedia` capture with frame upload, so visitors' own cameras work on HTTPS cloud hosts (including Render) that have no server-side webcam. The raw `<video>` feed and the annotated detection `<canvas>` are inserted into each camera card's `browser-preview-<id>` container by `dashboard.js`, with the server MJPEG stream retained as a fallback when that container is unavailable.
 - **AI Person Detection:** Uses YOLO11n for person detection and confidence estimation.
 - **Study-Object Detection:** Custom-trained 22-class YOLO11n model detects study-related objects (laptop, pen, water bottle, iPad, …).
 - **Open-Vocabulary Detection:** Optional YOLO-World side model adds extra object classes on top of the base model. Enabled by default locally; disabled on Render's 512 MB free instances (see Deployment below).

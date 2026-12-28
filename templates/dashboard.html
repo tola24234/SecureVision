@@ -180,7 +180,13 @@
                class="img-fluid w-100"
                style="max-height:320px; object-fit:contain; display:{% if svc.get('status') == 'running' %}block{% else %}none{% endif %};"
                onerror="handleStreamError({{ cam.id }})" />
-          <div id="placeholder-{{ cam.id }}"
+          <!-- Browser-camera preview target: dashboard.js inserts the raw
+             <video> and annotated overlay <canvas> here for getUserMedia
+             cameras, so the feed renders inside the app card. -->
+        <div id="browser-preview-{{ cam.id }}"
+             class="sv-browser-preview"
+             style="display:none; width:100%; max-height:320px;"></div>
+        <div id="placeholder-{{ cam.id }}"
                style="display:{% if svc.get('status') == 'running' %}none{% else %}flex{% endif %};"
                class="flex-column align-items-center justify-content-center w-100 py-5">
             <i class="bi bi-camera-video-off" style="font-size:2.5rem; color:#374151"></i>
@@ -300,5 +306,5 @@
 
 {% block scripts %}
 <!-- Requires window.BrowserCamera from base.html's browser_camera.js. -->
-<script src="{{ url_for('static', filename='js/dashboard.js') }}?v=20261227"></script>
+<script src="{{ url_for('static', filename='js/dashboard.js') }}?v=20261228"></script>
 {% endblock %}

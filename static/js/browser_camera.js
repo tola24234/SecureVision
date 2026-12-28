@@ -83,10 +83,16 @@ class BrowserCamera {
 
       /* â”€â”€ Build video element â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
       this.videoElement = document.createElement('video');
+      // Preview requirements: Chromium only autoplays muted video, and
+      // iOS Safari requires the playsinline attribute.
       this.videoElement.srcObject = this.stream;
       this.videoElement.autoplay = true;
       this.videoElement.playsInline = true;
       this.videoElement.muted = true;
+      this.videoElement.setAttribute('autoplay', '');
+      this.videoElement.setAttribute('muted', '');
+      this.videoElement.setAttribute('playsinline', '');
+      this.videoElement.setAttribute('class', 'sv-browser-preview-video');
 
       await new Promise((resolve, reject) => {
         this.videoElement.onloadedmetadata = () => {
@@ -108,6 +114,7 @@ class BrowserCamera {
       this.overlayCanvas.width  = this.options.frameWidth;
       this.overlayCanvas.height = this.options.frameHeight;
       this.overlayCtx = this.overlayCanvas.getContext('2d');
+      this.overlayCanvas.setAttribute('class', 'sv-browser-preview-overlay');
 
       this.isRunning = true;
       this._startFrameCapture();
@@ -135,6 +142,10 @@ class BrowserCamera {
   stop() {
     this.isRunning = false;
 
+    // Remove the in-card preview first so the card never keeps showing a
+    // frozen last frame after the tracks are stopped.
+    this.detachPreview();
+
     if (this.frameInterval) {
       clearInterval(this.frameInterval);
       this.frameInterval = null;
@@ -144,6 +155,10 @@ class BrowserCamera {
       this.stream = null;
     }
     if (this.videoElement) {
+      // Drop pending callbacks before releasing the element so a late
+      // metadata/error event can never dereference a nulled reference.
+      this.videoElement.onloadedmetadata = null;
+      this.videoElement.onerror = null;
       this.videoElement.srcObject = null;
       this.videoElement = null;
     }
@@ -152,6 +167,46 @@ class BrowserCamera {
     this.overlayCanvas = null;
     this.overlayCtx    = null;
     console.log(`BrowserCamera ${this.cameraId}: stopped`);
+  }
+
+  /* ── In-app preview attachment ────────────────────────────────
+     start() only CREATES the video element and overlay canvas; without
+     attachPreview() both stay detached from the document, which is what
+     made the SecureVision card black while Chrome's own permission popup
+     showed a working feed. attachPreview() inserts the raw <video> and
+     the annotated overlay <canvas> into the camera card's dedicated
+     container (id browser-preview-<cameraId>), sized/stacked by
+     static/css/style.css (.sv-browser-preview-*). */
+
+  attachPreview(containerId) {
+    if (!this.videoElement || !this.overlayCanvas) return false;
+    const container = document.getElementById(containerId);
+    if (!container) return false;
+    this.previewContainer = container;
+
+    // Idempotent attach: never duplicate the video/canvas pair.
+    this.detachPreview();
+
+    container.appendChild(this.videoElement);
+    container.appendChild(this.overlayCanvas);
+    container.classList.add('sv-browser-preview');
+    container.style.display = 'flex';
+    return true;
+  }
+
+  detachPreview() {
+    const container = this.previewContainer
+      || (this.videoElement ? this.videoElement.parentElement : null)
+      || (this.overlayCanvas ? this.overlayCanvas.parentElement : null);
+    this.previewContainer = null;
+    if (!container) return;
+    for (const el of [this.videoElement, this.overlayCanvas]) {
+      if (el && el.parentElement === container) {
+        container.removeChild(el);
+      }
+    }
+    container.classList.remove('sv-browser-preview');
+    container.style.display = 'none';
   }
 
   getStats() {
